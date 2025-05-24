@@ -16,7 +16,7 @@ const Dashboard = () => {
     totalChildren: 0,
     photosToday: 0,
     messagesSent: 0,
-    botStatus: 'initializing' as 'online' | 'offline' | 'initializing'
+    botStatus: 'initializing' as 'online' | 'offline' | 'initializing' | 'error'
   });
 
   useEffect(() => {
@@ -33,7 +33,7 @@ const Dashboard = () => {
           totalChildren: systemStats.totalChildren,
           photosToday: systemStats.photosProcessedToday,
           messagesSent: systemStats.messagesSentToday,
-          botStatus: systemStats.botStatus
+          botStatus: systemStats.botStatus === 'error' ? 'offline' : systemStats.botStatus
         }));
 
         if (initialized) {
@@ -92,6 +92,7 @@ const Dashboard = () => {
       case 'online': return 'bg-green-100 text-green-800';
       case 'offline': return 'bg-red-100 text-red-800';
       case 'initializing': return 'bg-yellow-100 text-yellow-800';
+      case 'error': return 'bg-red-100 text-red-800';
       default: return 'bg-gray-100 text-gray-800';
     }
   };
@@ -101,6 +102,7 @@ const Dashboard = () => {
       case 'online': return 'En ligne';
       case 'offline': return 'Hors ligne';
       case 'initializing': return 'Initialisation...';
+      case 'error': return 'Erreur';
       default: return 'Inconnu';
     }
   };
@@ -123,7 +125,7 @@ const Dashboard = () => {
             </div>
             <div className="flex items-center gap-3">
               <div className={`flex items-center gap-2 px-3 py-2 rounded-lg ${getBotStatusColor(stats.botStatus)}`}>
-                <div className={`w-2 h-2 rounded-full ${stats.botStatus === 'online' ? 'bg-green-500 animate-pulse' : stats.botStatus === 'offline' ? 'bg-red-500' : 'bg-yellow-500'}`}></div>
+                <div className={`w-2 h-2 rounded-full ${stats.botStatus === 'online' ? 'bg-green-500 animate-pulse' : stats.botStatus === 'offline' || stats.botStatus === 'error' ? 'bg-red-500' : 'bg-yellow-500'}`}></div>
                 <span className="text-sm font-medium">Bot {getBotStatusText(stats.botStatus)}</span>
               </div>
               <Button 

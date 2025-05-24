@@ -1,4 +1,3 @@
-
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -257,7 +256,7 @@ export const ChildrenManager = ({ onStatsUpdate }: ChildrenManagerProps) => {
                       <div className="flex-1 min-w-0">
                         <h3 className="font-semibold text-gray-900 truncate flex items-center gap-2">
                           {child.name}
-                          <Brain className="h-4 w-4 text-green-500" title="Profil IA actif" />
+                          <Brain className="h-4 w-4 text-green-500" />
                         </h3>
                         <p className="text-sm text-gray-600">{child.parentPhone}</p>
                         <p className="text-xs text-gray-400">
