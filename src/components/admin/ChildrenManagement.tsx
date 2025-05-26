@@ -1,35 +1,19 @@
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Trash2, Edit, Upload, Search, Users } from "lucide-react";
+import { Plus, Trash2, Edit, Upload, Search, Users, RefreshCw } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-
-interface Child {
-  id: string;
-  nom_enfant: string;
-  chat_id: string;
-  photos: string[];
-  statut: 'actif' | 'inactif';
-  date_ajout: string;
-}
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { apiService, Child } from "@/services/apiService";
 
 export const ChildrenManagement = () => {
-  const [children, setChildren] = useState<Child[]>([]);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
-  const [isAddingChild, setIsAddingChild] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [newChild, setNewChild] = useState({
     nom_enfant: "",
@@ -37,37 +21,62 @@ export const ChildrenManagement = () => {
     photos: [] as File[]
   });
   const { toast } = useToast();
+  const queryClient = useQueryClient();
 
-  useEffect(() => {
-    // Simulation de chargement des enfants depuis MongoDB
-    const mockChildren: Child[] = [
-      {
-        id: "1",
-        nom_enfant: "Emma Dupont",
-        chat_id: "123456789",
-        photos: ["emma1.jpg", "emma2.jpg"],
-        statut: "actif",
-        date_ajout: "2024-01-15"
-      },
-      {
-        id: "2",
-        nom_enfant: "Lucas Martin",
-        chat_id: "987654321",
-        photos: ["lucas1.jpg"],
-        statut: "actif",
-        date_ajout: "2024-01-20"
-      },
-      {
-        id: "3",
-        nom_enfant: "Sophie Bernard",
-        chat_id: "456789123",
-        photos: ["sophie1.jpg", "sophie2.jpg", "sophie3.jpg"],
-        statut: "inactif",
-        date_ajout: "2024-02-01"
-      }
-    ];
-    setChildren(mockChildren);
-  }, []);
+  // Récupération des enfants
+  const { data: children = [], isLoading, error } = useQuery({
+    queryKey: ['children'],
+    queryFn: () => apiService.getChildren(),
+  });
+
+  // Mutation pour ajouter un enfant
+  const addChildMutation = useMutation({
+    mutationFn: (formData: FormData) => apiService.addChild(formData),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['children'] });
+      setNewChild({ nom_enfant: "", chat_id: "", photos: [] });
+      setIsDialogOpen(false);
+      toast({
+        title: "Enfant ajouté avec succès",
+        description: "L'enfant a été enregistré dans la base de données",
+      });
+    },
+    onError: (error) => {
+      toast({
+        title: "Erreur",
+        description: "Impossible d'ajouter l'enfant. Vérifiez la connexion au backend.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  // Mutation pour supprimer un enfant
+  const deleteChildMutation = useMutation({
+    mutationFn: (id: string) => apiService.deleteChild(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['children'] });
+      toast({
+        title: "Enfant supprimé",
+        description: "L'enfant a été retiré de la base de données",
+      });
+    },
+    onError: () => {
+      toast({
+        title: "Erreur",
+        description: "Impossible de supprimer l'enfant",
+        variant: "destructive",
+      });
+    },
+  });
+
+  // Mutation pour changer le statut
+  const updateStatusMutation = useMutation({
+    mutationFn: ({ id, statut }: { id: string; statut: 'actif' | 'inactif' }) => 
+      apiService.updateChild(id, { statut }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['children'] });
+    },
+  });
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -87,54 +96,28 @@ export const ChildrenManagement = () => {
       return;
     }
 
-    setIsAddingChild(true);
+    const formData = new FormData();
+    formData.append('nom_enfant', newChild.nom_enfant);
+    formData.append('chat_id', newChild.chat_id);
+    
+    newChild.photos.forEach((photo, index) => {
+      formData.append(`photos`, photo);
+    });
 
-    try {
-      // Simulation d'ajout à MongoDB
-      const childData: Child = {
-        id: Date.now().toString(),
-        nom_enfant: newChild.nom_enfant,
-        chat_id: newChild.chat_id,
-        photos: newChild.photos.map(f => f.name),
-        statut: "actif",
-        date_ajout: new Date().toISOString().split('T')[0]
-      };
+    addChildMutation.mutate(formData);
+  };
 
-      setChildren(prev => [...prev, childData]);
-      setNewChild({ nom_enfant: "", chat_id: "", photos: [] });
-      setIsDialogOpen(false);
-
-      toast({
-        title: "Enfant ajouté avec succès",
-        description: `${newChild.nom_enfant} a été enregistré dans la base de données`
-      });
-    } catch (error) {
-      toast({
-        title: "Erreur",
-        description: "Une erreur s'est produite lors de l'ajout",
-        variant: "destructive"
-      });
-    } finally {
-      setIsAddingChild(false);
+  const handleDeleteChild = (child: Child) => {
+    if (child._id && confirm(`Êtes-vous sûr de vouloir supprimer ${child.nom_enfant} ?`)) {
+      deleteChildMutation.mutate(child._id);
     }
   };
 
-  const handleDeleteChild = (id: string) => {
-    const child = children.find(c => c.id === id);
-    setChildren(prev => prev.filter(c => c.id !== id));
-    
-    toast({
-      title: "Enfant supprimé",
-      description: `${child?.nom_enfant} a été retiré de la base de données`
-    });
-  };
-
-  const toggleChildStatus = (id: string) => {
-    setChildren(prev => prev.map(child => 
-      child.id === id 
-        ? { ...child, statut: child.statut === 'actif' ? 'inactif' : 'actif' }
-        : child
-    ));
+  const toggleChildStatus = (child: Child) => {
+    if (child._id) {
+      const newStatus = child.statut === 'actif' ? 'inactif' : 'actif';
+      updateStatusMutation.mutate({ id: child._id, statut: newStatus });
+    }
   };
 
   const filteredChildren = children.filter(child =>
@@ -149,6 +132,28 @@ export const ChildrenManagement = () => {
     }));
   };
 
+  if (error) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <Card className="p-6">
+          <CardContent>
+            <div className="text-center">
+              <Users className="h-12 w-12 text-red-500 mx-auto mb-4" />
+              <h3 className="text-lg font-semibold mb-2">Erreur de connexion</h3>
+              <p className="text-gray-600 mb-4">
+                Impossible de charger les données des enfants.
+              </p>
+              <Button onClick={() => queryClient.invalidateQueries({ queryKey: ['children'] })}>
+                <RefreshCw className="h-4 w-4 mr-2" />
+                Réessayer
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <Card>
@@ -158,7 +163,7 @@ export const ChildrenManagement = () => {
               <Users className="h-5 w-5" />
               Gestion des Enfants
               <Badge variant="outline" className="ml-2">
-                {children.length} enfants
+                {isLoading ? "..." : `${children.length} enfants`}
               </Badge>
             </CardTitle>
             <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
@@ -232,10 +237,10 @@ export const ChildrenManagement = () => {
 
                   <Button 
                     onClick={handleAddChild} 
-                    disabled={isAddingChild}
+                    disabled={addChildMutation.isPending}
                     className="w-full"
                   >
-                    {isAddingChild ? (
+                    {addChildMutation.isPending ? (
                       <>
                         <Upload className="h-4 w-4 mr-2 animate-spin" />
                         Ajout en cours...
@@ -265,63 +270,75 @@ export const ChildrenManagement = () => {
             </div>
           </div>
 
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Photo</TableHead>
-                <TableHead>Nom</TableHead>
-                <TableHead>Chat ID</TableHead>
-                <TableHead>Nb Photos</TableHead>
-                <TableHead>Statut</TableHead>
-                <TableHead>Date ajout</TableHead>
-                <TableHead>Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filteredChildren.map((child) => (
-                <TableRow key={child.id}>
-                  <TableCell>
-                    <div className="w-10 h-10 bg-gradient-to-br from-blue-500 to-purple-600 rounded-full flex items-center justify-center text-white font-bold">
-                      {child.nom_enfant.charAt(0).toUpperCase()}
-                    </div>
-                  </TableCell>
-                  <TableCell className="font-medium">{child.nom_enfant}</TableCell>
-                  <TableCell className="font-mono text-sm">{child.chat_id}</TableCell>
-                  <TableCell>{child.photos.length}</TableCell>
-                  <TableCell>
-                    <Badge 
-                      variant={child.statut === 'actif' ? 'default' : 'secondary'}
-                      className="cursor-pointer"
-                      onClick={() => toggleChildStatus(child.id)}
-                    >
-                      {child.statut}
-                    </Badge>
-                  </TableCell>
-                  <TableCell>{child.date_ajout}</TableCell>
-                  <TableCell>
-                    <div className="flex gap-2">
-                      <Button variant="outline" size="sm">
-                        <Edit className="h-4 w-4" />
-                      </Button>
-                      <Button 
-                        variant="outline" 
-                        size="sm"
-                        onClick={() => handleDeleteChild(child.id)}
-                        className="text-red-600 hover:text-red-700"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </TableCell>
+          {isLoading ? (
+            <div className="text-center py-8">
+              <RefreshCw className="h-8 w-8 animate-spin mx-auto mb-4" />
+              <p className="text-gray-500">Chargement des enfants...</p>
+            </div>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Photo</TableHead>
+                  <TableHead>Nom</TableHead>
+                  <TableHead>Chat ID</TableHead>
+                  <TableHead>Nb Photos</TableHead>
+                  <TableHead>Statut</TableHead>
+                  <TableHead>Date ajout</TableHead>
+                  <TableHead>Actions</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {filteredChildren.map((child) => (
+                  <TableRow key={child._id}>
+                    <TableCell>
+                      <div className="w-10 h-10 bg-gradient-to-br from-blue-500 to-purple-600 rounded-full flex items-center justify-center text-white font-bold">
+                        {child.nom_enfant.charAt(0).toUpperCase()}
+                      </div>
+                    </TableCell>
+                    <TableCell className="font-medium">{child.nom_enfant}</TableCell>
+                    <TableCell className="font-mono text-sm">{child.chat_id}</TableCell>
+                    <TableCell>{child.photos?.length || 1}</TableCell>
+                    <TableCell>
+                      <Badge 
+                        variant={child.statut === 'actif' ? 'default' : 'secondary'}
+                        className="cursor-pointer"
+                        onClick={() => toggleChildStatus(child)}
+                      >
+                        {child.statut || 'actif'}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      {child.date_ajout ? new Date(child.date_ajout).toLocaleDateString() : '-'}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex gap-2">
+                        <Button variant="outline" size="sm">
+                          <Edit className="h-4 w-4" />
+                        </Button>
+                        <Button 
+                          variant="outline" 
+                          size="sm"
+                          onClick={() => handleDeleteChild(child)}
+                          className="text-red-600 hover:text-red-700"
+                          disabled={deleteChildMutation.isPending}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
 
-          {filteredChildren.length === 0 && (
+          {!isLoading && filteredChildren.length === 0 && (
             <div className="text-center py-8">
               <Users className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-              <p className="text-gray-500">Aucun enfant trouvé</p>
+              <p className="text-gray-500">
+                {children.length === 0 ? "Aucun enfant enregistré" : "Aucun enfant trouvé"}
+              </p>
             </div>
           )}
         </CardContent>

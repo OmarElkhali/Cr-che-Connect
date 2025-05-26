@@ -4,96 +4,30 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { FileText, Download, Filter, Calendar, TrendingUp } from "lucide-react";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { FileText, Download, Calendar, TrendingUp, RefreshCw } from "lucide-react";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
-
-interface LogEntry {
-  id: string;
-  timestamp: string;
-  type: 'image_received' | 'match_found' | 'message_sent' | 'error';
-  message: string;
-  childName?: string;
-  chatId?: string;
-  status: 'success' | 'error' | 'warning';
-  details?: string;
-}
-
-const mockLogs: LogEntry[] = [
-  {
-    id: "1",
-    timestamp: "2024-01-26 14:30:25",
-    type: "image_received",
-    message: "Image reçue du chat 123456789",
-    status: "success",
-    chatId: "123456789"
-  },
-  {
-    id: "2",
-    timestamp: "2024-01-26 14:30:30",
-    type: "match_found",
-    message: "Visage identifié: Emma Dupont (confidence: 0.92)",
-    childName: "Emma Dupont",
-    status: "success"
-  },
-  {
-    id: "3",
-    timestamp: "2024-01-26 14:30:35",
-    type: "message_sent",
-    message: "Photo envoyée au parent de Emma Dupont",
-    childName: "Emma Dupont",
-    chatId: "987654321",
-    status: "success"
-  },
-  {
-    id: "4",
-    timestamp: "2024-01-26 14:25:10",
-    type: "error",
-    message: "Aucun visage détecté dans l'image",
-    status: "error",
-    details: "Image trop floue ou mal cadrée"
-  },
-  {
-    id: "5",
-    timestamp: "2024-01-26 14:20:15",
-    type: "error",
-    message: "Erreur d'envoi Telegram: Chat non trouvé",
-    status: "error",
-    chatId: "invalid_chat",
-    details: "Le chat_id n'existe pas ou le bot a été bloqué"
-  }
-];
-
-const statsData = [
-  { hour: "08:00", images: 5, succes: 4, echecs: 1 },
-  { hour: "09:00", images: 8, succes: 7, echecs: 1 },
-  { hour: "10:00", images: 12, succes: 11, echecs: 1 },
-  { hour: "11:00", images: 15, succes: 13, echecs: 2 },
-  { hour: "12:00", images: 10, succes: 9, echecs: 1 },
-  { hour: "13:00", images: 6, succes: 5, echecs: 1 },
-  { hour: "14:00", images: 18, succes: 16, echecs: 2 },
-];
-
-const pieData = [
-  { name: 'Succès', value: 78, color: '#10b981' },
-  { name: 'Échecs', value: 12, color: '#ef4444' },
-  { name: 'En attente', value: 10, color: '#f59e0b' }
-];
+import { useQuery } from "@tanstack/react-query";
+import { apiService, LogEntry } from "@/services/apiService";
 
 export const LogsManagement = () => {
-  const [logs, setLogs] = useState<LogEntry[]>(mockLogs);
-  const [filteredLogs, setFilteredLogs] = useState<LogEntry[]>(mockLogs);
   const [filterType, setFilterType] = useState<string>("all");
   const [filterStatus, setFilterStatus] = useState<string>("all");
   const [searchTerm, setSearchTerm] = useState("");
+  const [filteredLogs, setFilteredLogs] = useState<LogEntry[]>([]);
+
+  // Récupération des logs
+  const { data: logs = [], isLoading, error } = useQuery({
+    queryKey: ['logs'],
+    queryFn: () => apiService.getLogs(),
+    refetchInterval: 30000, // Actualisation toutes les 30 secondes
+  });
+
+  // Récupération des statistiques
+  const { data: stats } = useQuery({
+    queryKey: ['stats'],
+    queryFn: () => apiService.getStats(),
+  });
 
   useEffect(() => {
     let filtered = logs;
@@ -159,6 +93,24 @@ export const LogsManagement = () => {
     a.click();
   };
 
+  if (error) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <Card className="p-6">
+          <CardContent>
+            <div className="text-center">
+              <FileText className="h-12 w-12 text-red-500 mx-auto mb-4" />
+              <h3 className="text-lg font-semibold mb-2">Erreur de connexion</h3>
+              <p className="text-gray-600 mb-4">
+                Impossible de charger les logs du backend.
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Statistiques rapides */}
@@ -171,7 +123,7 @@ export const LogsManagement = () => {
               </div>
               <div>
                 <p className="text-sm text-gray-600">Total événements</p>
-                <p className="text-2xl font-bold">{logs.length}</p>
+                <p className="text-2xl font-bold">{isLoading ? "..." : logs.length}</p>
               </div>
             </div>
           </CardContent>
@@ -185,7 +137,7 @@ export const LogsManagement = () => {
               </div>
               <div>
                 <p className="text-sm text-gray-600">Taux de succès</p>
-                <p className="text-2xl font-bold">87.2%</p>
+                <p className="text-2xl font-bold">{stats?.successRate || 0}%</p>
               </div>
             </div>
           </CardContent>
@@ -198,58 +150,10 @@ export const LogsManagement = () => {
                 <Calendar className="h-6 w-6 text-orange-600" />
               </div>
               <div>
-                <p className="text-sm text-gray-600">Temps moyen</p>
-                <p className="text-2xl font-bold">2.3s</p>
+                <p className="text-sm text-gray-600">Images aujourd'hui</p>
+                <p className="text-2xl font-bold">{stats?.imagesProcessedToday || 0}</p>
               </div>
             </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Graphiques */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <Card className="lg:col-span-2">
-          <CardHeader>
-            <CardTitle>Activité par heure</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <ResponsiveContainer width="100%" height={300}>
-              <LineChart data={statsData}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="hour" />
-                <YAxis />
-                <Tooltip />
-                <Line type="monotone" dataKey="succes" stroke="#10b981" name="Succès" />
-                <Line type="monotone" dataKey="echecs" stroke="#ef4444" name="Échecs" />
-              </LineChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Répartition des résultats</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <ResponsiveContainer width="100%" height={300}>
-              <PieChart>
-                <Pie
-                  data={pieData}
-                  cx="50%"
-                  cy="50%"
-                  labelLine={false}
-                  label={({ name, percent }) => `${name} ${(percent * 100).toFixed(0)}%`}
-                  outerRadius={80}
-                  fill="#8884d8"
-                  dataKey="value"
-                >
-                  {pieData.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={entry.color} />
-                  ))}
-                </Pie>
-                <Tooltip />
-              </PieChart>
-            </ResponsiveContainer>
           </CardContent>
         </Card>
       </div>
@@ -261,8 +165,9 @@ export const LogsManagement = () => {
             <CardTitle className="flex items-center gap-2">
               <FileText className="h-5 w-5" />
               Journal des événements
+              {isLoading && <RefreshCw className="h-4 w-4 animate-spin" />}
             </CardTitle>
-            <Button onClick={exportLogs}>
+            <Button onClick={exportLogs} disabled={filteredLogs.length === 0}>
               <Download className="h-4 w-4 mr-2" />
               Exporter CSV
             </Button>
@@ -304,42 +209,51 @@ export const LogsManagement = () => {
             </Select>
           </div>
 
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Heure</TableHead>
-                <TableHead>Type</TableHead>
-                <TableHead>Message</TableHead>
-                <TableHead>Enfant</TableHead>
-                <TableHead>Chat ID</TableHead>
-                <TableHead>Statut</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filteredLogs.map((log) => (
-                <TableRow key={log.id}>
-                  <TableCell className="font-mono text-sm">
-                    {log.timestamp.split(' ')[1]}
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-2">
-                      <span>{getTypeIcon(log.type)}</span>
-                      <span className="text-sm">{log.type.replace('_', ' ')}</span>
-                    </div>
-                  </TableCell>
-                  <TableCell>{log.message}</TableCell>
-                  <TableCell>{log.childName || '-'}</TableCell>
-                  <TableCell className="font-mono text-sm">{log.chatId || '-'}</TableCell>
-                  <TableCell>{getStatusBadge(log.status)}</TableCell>
+          {isLoading ? (
+            <div className="text-center py-8">
+              <RefreshCw className="h-8 w-8 animate-spin mx-auto mb-4" />
+              <p className="text-gray-500">Chargement des logs...</p>
+            </div>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Heure</TableHead>
+                  <TableHead>Type</TableHead>
+                  <TableHead>Message</TableHead>
+                  <TableHead>Enfant</TableHead>
+                  <TableHead>Chat ID</TableHead>
+                  <TableHead>Statut</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {filteredLogs.map((log) => (
+                  <TableRow key={log._id}>
+                    <TableCell className="font-mono text-sm">
+                      {new Date(log.timestamp).toLocaleTimeString()}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-2">
+                        <span>{getTypeIcon(log.type)}</span>
+                        <span className="text-sm">{log.type.replace('_', ' ')}</span>
+                      </div>
+                    </TableCell>
+                    <TableCell>{log.message}</TableCell>
+                    <TableCell>{log.childName || '-'}</TableCell>
+                    <TableCell className="font-mono text-sm">{log.chatId || '-'}</TableCell>
+                    <TableCell>{getStatusBadge(log.status)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
 
-          {filteredLogs.length === 0 && (
+          {!isLoading && filteredLogs.length === 0 && (
             <div className="text-center py-8">
               <FileText className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-              <p className="text-gray-500">Aucun log trouvé</p>
+              <p className="text-gray-500">
+                {logs.length === 0 ? "Aucun log disponible" : "Aucun log trouvé avec ces filtres"}
+              </p>
             </div>
           )}
         </CardContent>
