@@ -1,4 +1,3 @@
-
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -223,11 +222,11 @@ export const AccountManager = () => {
       </Card>
 
       <ConfirmationDialog
-        isOpen={deleteUserId !== null}
-        onClose={() => setDeleteUserId(null)}
+        open={deleteUserId !== null}
+        onOpenChange={() => setDeleteUserId(null)}
         onConfirm={() => deleteUserId && deleteUser(deleteUserId)}
         title="Supprimer l'utilisateur"
-        message="Êtes-vous sûr de vouloir supprimer ce compte utilisateur ? Cette action est irréversible."
+        description="Êtes-vous sûr de vouloir supprimer ce compte utilisateur ? Cette action est irréversible."
         confirmText="Supprimer"
         cancelText="Annuler"
         variant="destructive"
