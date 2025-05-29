@@ -2,8 +2,8 @@
 import { useState, useEffect } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { LogOut, Settings, Users, FileText, BarChart3, Upload, Globe, Terminal } from "lucide-react";
-import { AdminLogin } from "@/components/auth/AdminLogin";
+import { LogOut, Settings, Users, FileText, BarChart3, Upload, Globe, Terminal, UserCog } from "lucide-react";
+import { UserAuth } from "@/components/auth/UserAuth";
 import { AdminDashboard } from "@/components/admin/AdminDashboard";
 import { ChildrenManagement } from "@/components/admin/ChildrenManagement";
 import { AdvancedLogsManager } from "@/components/admin/AdvancedLogsManager";
@@ -11,50 +11,56 @@ import { AdminSettings } from "@/components/admin/AdminSettings";
 import { FolderUpload } from "@/components/admin/FolderUpload";
 import { NgrokManager } from "@/components/admin/NgrokManager";
 import { ProjectManager } from "@/components/admin/ProjectManager";
+import { AccountManager } from "@/components/admin/AccountManager";
+import { UserDashboard } from "@/pages/UserDashboard";
 import { NotificationSystem, useNotifications } from "@/components/ui/notification-system";
 
 export default function Admin() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [userType, setUserType] = useState<'user' | 'admin'>('user');
   const [activeTab, setActiveTab] = useState("dashboard");
   const { notifications, addNotification, removeNotification } = useNotifications();
 
   useEffect(() => {
     // Vérifier si l'utilisateur est déjà connecté
-    const token = localStorage.getItem('admin_token');
+    const token = localStorage.getItem('user_token');
     if (token) {
       try {
         const decoded = JSON.parse(atob(token));
         if (decoded.expires > Date.now()) {
           setIsAuthenticated(true);
+          setUserType(decoded.userType || 'user');
           addNotification({
             type: 'info',
             title: 'Session restaurée',
-            message: 'Bienvenue dans l\'interface d\'administration',
+            message: `Bienvenue dans l'interface ${decoded.userType === 'admin' ? 'd\'administration' : 'utilisateur'}`,
             duration: 3000
           });
         } else {
-          localStorage.removeItem('admin_token');
+          localStorage.removeItem('user_token');
         }
       } catch (error) {
-        localStorage.removeItem('admin_token');
+        localStorage.removeItem('user_token');
       }
     }
   }, []);
 
-  const handleLogin = (token: string) => {
+  const handleLogin = (type: 'user' | 'admin', token: string) => {
     setIsAuthenticated(true);
+    setUserType(type);
     addNotification({
       type: 'success',
       title: 'Connexion réussie',
-      message: 'Accès accordé à l\'interface d\'administration',
+      message: `Accès accordé à l'interface ${type === 'admin' ? 'd\'administration' : 'utilisateur'}`,
       duration: 5000,
       sound: true
     });
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('admin_token');
+    localStorage.removeItem('user_token');
     setIsAuthenticated(false);
+    setUserType('user');
     addNotification({
       type: 'info',
       title: 'Déconnexion',
@@ -64,9 +70,23 @@ export default function Admin() {
   };
 
   if (!isAuthenticated) {
-    return <AdminLogin onLogin={handleLogin} />;
+    return <UserAuth onLogin={handleLogin} />;
   }
 
+  // Interface utilisateur normale (simplifiée)
+  if (userType === 'user') {
+    return (
+      <>
+        <NotificationSystem 
+          notifications={notifications} 
+          onRemove={removeNotification} 
+        />
+        <UserDashboard onLogout={handleLogout} />
+      </>
+    );
+  }
+
+  // Interface admin complète
   return (
     <div className="min-h-screen bg-gray-50">
       <NotificationSystem 
@@ -92,7 +112,7 @@ export default function Admin() {
         </div>
 
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-          <TabsList className="grid w-full grid-cols-7">
+          <TabsList className="grid w-full grid-cols-8">
             <TabsTrigger value="dashboard" className="flex items-center gap-2">
               <BarChart3 className="h-4 w-4" />
               Tableau de bord
@@ -104,6 +124,10 @@ export default function Admin() {
             <TabsTrigger value="upload" className="flex items-center gap-2">
               <Upload className="h-4 w-4" />
               Upload Dossier
+            </TabsTrigger>
+            <TabsTrigger value="accounts" className="flex items-center gap-2">
+              <UserCog className="h-4 w-4" />
+              Comptes
             </TabsTrigger>
             <TabsTrigger value="logs" className="flex items-center gap-2">
               <FileText className="h-4 w-4" />
@@ -133,6 +157,10 @@ export default function Admin() {
 
           <TabsContent value="upload">
             <FolderUpload />
+          </TabsContent>
+
+          <TabsContent value="accounts">
+            <AccountManager />
           </TabsContent>
 
           <TabsContent value="logs">
