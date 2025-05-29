@@ -1,3 +1,4 @@
+
 const API_BASE_URL = 'http://localhost:5000';
 
 // Types pour l'API
@@ -33,6 +34,7 @@ export interface SystemStats {
 class ApiService {
   private async request<T>(endpoint: string, options?: RequestInit): Promise<T> {
     try {
+      console.log(`API Request: ${API_BASE_URL}${endpoint}`);
       const response = await fetch(`${API_BASE_URL}${endpoint}`, {
         headers: {
           'Content-Type': 'application/json',
@@ -45,7 +47,9 @@ class ApiService {
         throw new Error(`HTTP error! status: ${response.status}`);
       }
 
-      return await response.json();
+      const data = await response.json();
+      console.log(`API Response: ${endpoint}`, data);
+      return data;
     } catch (error) {
       console.error('API Error:', error);
       throw error;
@@ -104,16 +108,24 @@ class ApiService {
 
   // Traitement de dossiers
   async processFolderImages(formData: FormData): Promise<any> {
-    const response = await fetch(`${API_BASE_URL}/api/folders/process`, {
-      method: 'POST',
-      body: formData,
-    });
+    try {
+      console.log('Uploading folder images...');
+      const response = await fetch(`${API_BASE_URL}/api/folders/process`, {
+        method: 'POST',
+        body: formData,
+      });
 
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const data = await response.json();
+      console.log('Folder process response:', data);
+      return data;
+    } catch (error) {
+      console.error('Folder process error:', error);
+      throw error;
     }
-
-    return await response.json();
   }
 
   // Gestion des enfants
@@ -122,16 +134,21 @@ class ApiService {
   }
 
   async addChild(childData: FormData): Promise<Child> {
-    const response = await fetch(`${API_BASE_URL}/api/children`, {
-      method: 'POST',
-      body: childData, // FormData pour upload de fichiers
-    });
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/children`, {
+        method: 'POST',
+        body: childData,
+      });
 
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      return await response.json();
+    } catch (error) {
+      console.error('Add child error:', error);
+      throw error;
     }
-
-    return await response.json();
   }
 
   async updateChild(id: string, data: Partial<Child>): Promise<Child> {
@@ -171,20 +188,6 @@ class ApiService {
     return this.request<{ success: boolean; message: string }>('/api/bot/restart', {
       method: 'POST',
     });
-  }
-
-  // Traitement manuel d'images
-  async processImages(images: FormData): Promise<{ success: boolean; results: any }> {
-    const response = await fetch(`${API_BASE_URL}/api/process-images`, {
-      method: 'POST',
-      body: images,
-    });
-
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
-
-    return await response.json();
   }
 }
 
