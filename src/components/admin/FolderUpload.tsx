@@ -149,8 +149,7 @@ export const FolderUpload = () => {
               accept="image/*"
               onChange={handleFolderSelect}
               style={{ display: 'none' }}
-              webkitdirectory=""
-              directory=""
+              {...({ webkitdirectory: "", directory: "" } as any)}
             />
             <Button
               onClick={() => fileInputRef.current?.click()}
