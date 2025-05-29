@@ -1,11 +1,11 @@
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { Play, Square, RefreshCw, Terminal, FileText, Database, Bot } from "lucide-react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { apiService } from "@/services/apiService";
 
 interface ServiceStatus {
@@ -44,32 +44,37 @@ export const ProjectManager = () => {
   
   const { toast } = useToast();
 
+  // Vérification du statut des services réels
+  const { data: projectStatus, isLoading, refetch } = useQuery({
+    queryKey: ['project-status'],
+    queryFn: () => apiService.getProjectStatus(),
+    refetchInterval: 10000,
+    retry: false
+  });
+
   // Test de connexion au backend
-  const { data: backendStatus, isLoading } = useQuery({
+  const { data: backendStatus } = useQuery({
     queryKey: ['backend-status'],
     queryFn: () => apiService.testConnection(),
     refetchInterval: 10000,
     retry: false
   });
 
-  // Mutation pour redémarrer le bot
-  const restartBotMutation = useMutation({
-    mutationFn: () => apiService.restartBot(),
-    onSuccess: (data) => {
-      toast({
-        title: data.success ? "Bot redémarré" : "Erreur",
-        description: data.message,
-        variant: data.success ? "default" : "destructive"
-      });
-      updateServiceStatus('Bot Telegram', data.success ? 'running' : 'error');
+  useEffect(() => {
+    if (projectStatus?.services) {
+      setServices(prev => prev.map(service => {
+        const serviceKey = service.name.toLowerCase().replace(/\s+/g, '').replace('flask', '').replace('react', '');
+        const realStatus = projectStatus.services[serviceKey] || 
+                          projectStatus.services[service.name.toLowerCase().replace(/\s+/g, '')] ||
+                          service.status;
+        
+        return {
+          ...service,
+          status: realStatus
+        };
+      }));
     }
-  });
-
-  const updateServiceStatus = (serviceName: string, status: ServiceStatus['status']) => {
-    setServices(prev => prev.map(service => 
-      service.name === serviceName ? { ...service, status } : service
-    ));
-  };
+  }, [projectStatus]);
 
   const getStatusBadge = (status: ServiceStatus['status']) => {
     const variants = {
@@ -97,59 +102,20 @@ export const ProjectManager = () => {
     }
   };
 
-  const startAllServices = async () => {
+  const refreshStatus = () => {
+    refetch();
     toast({
-      title: "Démarrage des services",
-      description: "Démarrage de tous les services du projet..."
-    });
-
-    // Simulation du démarrage des services
-    const serviceOrder = ['MongoDB', 'Backend Flask', 'Bot Telegram'];
-    
-    for (const serviceName of serviceOrder) {
-      updateServiceStatus(serviceName, 'running');
-      await new Promise(resolve => setTimeout(resolve, 1000));
-    }
-
-    toast({
-      title: "Services démarrés",
-      description: "Tous les services sont maintenant en cours d'exécution"
+      title: "Statut actualisé",
+      description: "Le statut des services a été mis à jour"
     });
   };
 
-  const stopAllServices = async () => {
+  const handleServiceAction = (serviceName: string, action: 'start' | 'stop' | 'restart') => {
     toast({
-      title: "Arrêt des services",
-      description: "Arrêt de tous les services du projet..."
+      title: `${action === 'start' ? 'Démarrage' : action === 'stop' ? 'Arrêt' : 'Redémarrage'}`,
+      description: `${action === 'start' ? 'Démarrage' : action === 'stop' ? 'Arrêt' : 'Redémarrage'} de ${serviceName}...`,
+      variant: "default"
     });
-
-    // Simulation de l'arrêt des services
-    const serviceOrder = ['Bot Telegram', 'Backend Flask', 'MongoDB'];
-    
-    for (const serviceName of serviceOrder) {
-      updateServiceStatus(serviceName, 'stopped');
-      await new Promise(resolve => setTimeout(resolve, 500));
-    }
-
-    toast({
-      title: "Services arrêtés",
-      description: "Tous les services ont été arrêtés"
-    });
-  };
-
-  const restartService = async (serviceName: string) => {
-    updateServiceStatus(serviceName, 'stopped');
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    
-    if (serviceName === 'Bot Telegram') {
-      restartBotMutation.mutate();
-    } else {
-      updateServiceStatus(serviceName, 'running');
-      toast({
-        title: "Service redémarré",
-        description: `${serviceName} a été redémarré avec succès`
-      });
-    }
   };
 
   return (
@@ -159,18 +125,22 @@ export const ProjectManager = () => {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Terminal className="h-5 w-5" />
-            Gestionnaire de Projet
+            Gestionnaire de Projet - Statut Réel
           </CardTitle>
         </CardHeader>
         <CardContent>
           <div className="flex gap-4 mb-6">
-            <Button onClick={startAllServices} className="flex-1">
-              <Play className="h-4 w-4 mr-2" />
-              Démarrer tous les services
+            <Button onClick={refreshStatus} className="flex-1">
+              <RefreshCw className="h-4 w-4 mr-2" />
+              Actualiser le statut
             </Button>
-            <Button onClick={stopAllServices} variant="destructive" className="flex-1">
-              <Square className="h-4 w-4 mr-2" />
-              Arrêter tous les services
+            <Button 
+              onClick={() => handleServiceAction('Tous', 'restart')} 
+              variant="outline" 
+              className="flex-1"
+            >
+              <Play className="h-4 w-4 mr-2" />
+              Redémarrer tous les services
             </Button>
           </div>
 
@@ -199,7 +169,7 @@ export const ProjectManager = () => {
       {/* État des services */}
       <Card>
         <CardHeader>
-          <CardTitle>État des Services</CardTitle>
+          <CardTitle>État des Services (Temps Réel)</CardTitle>
         </CardHeader>
         <CardContent>
           <div className="space-y-4">
@@ -221,8 +191,7 @@ export const ProjectManager = () => {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => restartService(service.name)}
-                    disabled={restartBotMutation.isPending && service.name === 'Bot Telegram'}
+                    onClick={() => handleServiceAction(service.name, 'restart')}
                   >
                     <RefreshCw className="h-4 w-4" />
                   </Button>

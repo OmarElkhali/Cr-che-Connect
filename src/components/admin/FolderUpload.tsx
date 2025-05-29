@@ -1,244 +1,282 @@
 
-import { useState, useRef } from "react";
+import { useState, useCallback } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Progress } from "@/components/ui/progress";
+import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { Upload, FolderOpen, Image, Trash2, Play, Pause } from "lucide-react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { dailyPhotoProcessor } from "@/services/dailyPhotoProcessor";
+import { Upload, FolderOpen, Image, CheckCircle, XCircle, AlertCircle } from "lucide-react";
+import { apiService } from "@/services/apiService";
 
-interface PhotoFile {
-  file: File;
-  preview: string;
-  name: string;
+interface ProcessResult {
+  file: string;
+  child?: string;
+  status: 'sent' | 'no_match' | 'no_face' | 'no_parent' | 'error';
+  error?: string;
 }
 
 export const FolderUpload = () => {
-  const [photos, setPhotos] = useState<PhotoFile[]>([]);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [results, setResults] = useState<ProcessResult[]>([]);
   const [processedCount, setProcessedCount] = useState(0);
-  const [currentProcessing, setCurrentProcessing] = useState("");
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
 
-  const processFolderMutation = useMutation({
-    mutationFn: async (photos: File[]) => {
-      setIsProcessing(true);
-      setProcessedCount(0);
-      
-      // Traitement avec suivi en temps réel
-      const result = await dailyPhotoProcessor.processPhotoFolder(photos);
-      return result;
-    },
-    onSuccess: (result) => {
-      setIsProcessing(false);
-      setPhotos([]);
-      toast({
-        title: "Traitement terminé",
-        description: `${result.processedCount} photos traitées, ${result.sentCount} messages envoyés`
-      });
-    },
-    onError: () => {
-      setIsProcessing(false);
-      toast({
-        title: "Erreur",
-        description: "Impossible de traiter le dossier",
-        variant: "destructive"
-      });
-    }
-  });
-
-  const handleFolderSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileSelection = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     const imageFiles = files.filter(file => file.type.startsWith('image/'));
     
-    if (imageFiles.length === 0) {
+    if (imageFiles.length !== files.length) {
       toast({
-        title: "Aucune image trouvée",
-        description: "Le dossier sélectionné ne contient pas d'images",
-        variant: "destructive"
+        title: "Fichiers filtrés",
+        description: `${files.length - imageFiles.length} fichiers non-image ont été ignorés`,
+        variant: "default"
       });
-      return;
     }
-
-    const photoFiles: PhotoFile[] = imageFiles.map(file => ({
-      file,
-      preview: URL.createObjectURL(file),
-      name: file.name
-    }));
-
-    setPhotos(photoFiles);
     
-    toast({
-      title: "Dossier chargé",
-      description: `${imageFiles.length} photos sélectionnées pour traitement`
-    });
-  };
+    setSelectedFiles(imageFiles);
+    setResults([]);
+    setProgress(0);
+    setProcessedCount(0);
+  }, [toast]);
 
-  const removePhoto = (index: number) => {
-    setPhotos(prev => {
-      const newPhotos = [...prev];
-      URL.revokeObjectURL(newPhotos[index].preview);
-      newPhotos.splice(index, 1);
-      return newPhotos;
-    });
-  };
-
-  const handleProcessFolder = async () => {
-    if (photos.length === 0) {
+  const processFolder = async () => {
+    if (selectedFiles.length === 0) {
       toast({
-        title: "Aucune photo",
-        description: "Veuillez sélectionner un dossier contenant des photos",
+        title: "Aucun fichier",
+        description: "Veuillez sélectionner des images à traiter",
         variant: "destructive"
       });
       return;
     }
 
-    const photoFiles = photos.map(p => p.file);
-    processFolderMutation.mutate(photoFiles);
+    setIsProcessing(true);
+    setProgress(0);
+    setResults([]);
+    setProcessedCount(0);
+
+    try {
+      const formData = new FormData();
+      selectedFiles.forEach(file => {
+        formData.append('images', file);
+      });
+
+      toast({
+        title: "Traitement en cours",
+        description: `Traitement de ${selectedFiles.length} images...`
+      });
+
+      const response = await apiService.processFolderImages(formData);
+      
+      if (response.success) {
+        setResults(response.results);
+        setProcessedCount(response.processed_count);
+        setProgress(100);
+        
+        toast({
+          title: "Traitement terminé",
+          description: `${response.processed_count} photos envoyées avec succès sur ${response.total_files} traitées`
+        });
+      } else {
+        throw new Error("Erreur lors du traitement");
+      }
+    } catch (error) {
+      toast({
+        title: "Erreur de traitement",
+        description: error instanceof Error ? error.message : "Erreur lors du traitement des images",
+        variant: "destructive"
+      });
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
-  const clearFolder = () => {
-    photos.forEach(photo => URL.revokeObjectURL(photo.preview));
-    setPhotos([]);
-    setProcessedCount(0);
-    setCurrentProcessing("");
+  const getResultIcon = (status: string) => {
+    switch (status) {
+      case 'sent':
+        return <CheckCircle className="h-4 w-4 text-green-600" />;
+      case 'no_match':
+        return <XCircle className="h-4 w-4 text-red-600" />;
+      case 'no_face':
+        return <AlertCircle className="h-4 w-4 text-yellow-600" />;
+      case 'no_parent':
+        return <AlertCircle className="h-4 w-4 text-orange-600" />;
+      case 'error':
+        return <XCircle className="h-4 w-4 text-red-600" />;
+      default:
+        return <AlertCircle className="h-4 w-4 text-gray-600" />;
+    }
+  };
+
+  const getResultText = (status: string) => {
+    switch (status) {
+      case 'sent':
+        return 'Envoyé au parent';
+      case 'no_match':
+        return 'Aucun enfant reconnu';
+      case 'no_face':
+        return 'Aucun visage détecté';
+      case 'no_parent':
+        return 'Parent non trouvé';
+      case 'error':
+        return 'Erreur de traitement';
+      default:
+        return 'Statut inconnu';
+    }
+  };
+
+  const getResultColor = (status: string) => {
+    switch (status) {
+      case 'sent':
+        return 'bg-green-100 text-green-800';
+      case 'no_match':
+        return 'bg-red-100 text-red-800';
+      case 'no_face':
+        return 'bg-yellow-100 text-yellow-800';
+      case 'no_parent':
+        return 'bg-orange-100 text-orange-800';
+      case 'error':
+        return 'bg-red-100 text-red-800';
+      default:
+        return 'bg-gray-100 text-gray-800';
+    }
   };
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <FolderOpen className="h-5 w-5" />
-          Upload Dossier Photos du Jour
-        </CardTitle>
-        <p className="text-sm text-gray-600">
-          Sélectionnez un dossier contenant les photos du jour. 
-          Chaque photo sera traitée individuellement par l'IA et envoyée aux parents concernés.
-        </p>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        
-        <div>
-          <Label>Sélectionner le dossier photos du jour</Label>
-          <div className="mt-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept="image/*"
-              onChange={handleFolderSelect}
-              style={{ display: 'none' }}
-              {...({ webkitdirectory: "", directory: "" } as any)}
-            />
+    <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <FolderOpen className="h-5 w-5" />
+            Upload et Traitement de Dossier Photos
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          {/* Sélection des fichiers */}
+          <div className="border-2 border-dashed border-gray-300 rounded-lg p-8 text-center">
+            <Upload className="h-12 w-12 mx-auto text-gray-400 mb-4" />
+            <div className="space-y-2">
+              <p className="text-lg font-medium">Sélectionner les photos du jour</p>
+              <p className="text-gray-600">Choisissez toutes les photos à traiter automatiquement</p>
+              <input
+                type="file"
+                multiple
+                accept="image/*"
+                onChange={handleFileSelection}
+                className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+              />
+            </div>
+          </div>
+
+          {/* Informations sur les fichiers sélectionnés */}
+          {selectedFiles.length > 0 && (
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <Image className="h-5 w-5 text-blue-600" />
+                <h3 className="font-medium text-blue-900">
+                  {selectedFiles.length} image{selectedFiles.length > 1 ? 's' : ''} sélectionnée{selectedFiles.length > 1 ? 's' : ''}
+                </h3>
+              </div>
+              <p className="text-sm text-blue-700">
+                Chaque image sera traitée individuellement pour la reconnaissance faciale et envoyée automatiquement aux parents correspondants.
+              </p>
+            </div>
+          )}
+
+          {/* Bouton de traitement */}
+          <div className="flex gap-4">
             <Button
-              onClick={() => fileInputRef.current?.click()}
-              variant="outline"
-              className="w-full"
-              disabled={isProcessing}
+              onClick={processFolder}
+              disabled={selectedFiles.length === 0 || isProcessing}
+              className="flex-1"
+              size="lg"
             >
-              <Upload className="h-4 w-4 mr-2" />
-              Choisir le dossier du jour
+              {isProcessing ? (
+                <>
+                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
+                  Traitement en cours...
+                </>
+              ) : (
+                <>
+                  <Upload className="h-4 w-4 mr-2" />
+                  Traiter et Envoyer les Photos
+                </>
+              )}
             </Button>
           </div>
-          <p className="text-sm text-gray-500 mt-1">
-            Sélectionnez le dossier contenant toutes les photos prises aujourd'hui
-          </p>
-        </div>
 
-        {photos.length > 0 && (
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <Label>Photos du dossier ({photos.length})</Label>
-              <Button
-                onClick={clearFolder}
-                variant="outline"
-                size="sm"
-                disabled={isProcessing}
-              >
-                <Trash2 className="h-4 w-4 mr-1" />
-                Vider
-              </Button>
+          {/* Barre de progression */}
+          {isProcessing && (
+            <div className="space-y-2">
+              <Progress value={progress} className="w-full" />
+              <p className="text-sm text-gray-600 text-center">
+                Traitement en cours... {processedCount} photos envoyées
+              </p>
             </div>
-            <div className="grid grid-cols-6 gap-2 max-h-64 overflow-y-auto border rounded-lg p-2">
-              {photos.map((photo, index) => (
-                <div key={index} className="relative group">
-                  <img
-                    src={photo.preview}
-                    alt={photo.name}
-                    className="w-full h-16 object-cover rounded border"
-                  />
-                  {!isProcessing && (
-                    <Button
-                      size="sm"
-                      variant="destructive"
-                      className="absolute -top-1 -right-1 h-5 w-5 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
-                      onClick={() => removePhoto(index)}
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </Button>
-                  )}
-                  <div className="absolute bottom-0 left-0 right-0 bg-black bg-opacity-50 text-white text-xs p-1 rounded-b truncate">
-                    {photo.name}
+          )}
+
+          {/* Résultats du traitement */}
+          {results.length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-lg">Résultats du Traitement</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-3">
+                  {results.map((result, index) => (
+                    <div key={index} className="flex items-center justify-between p-3 border rounded-lg">
+                      <div className="flex items-center gap-3">
+                        {getResultIcon(result.status)}
+                        <div>
+                          <p className="font-medium">{result.file}</p>
+                          {result.child && (
+                            <p className="text-sm text-gray-600">Enfant: {result.child}</p>
+                          )}
+                          {result.error && (
+                            <p className="text-sm text-red-600">Erreur: {result.error}</p>
+                          )}
+                        </div>
+                      </div>
+                      <Badge className={getResultColor(result.status)}>
+                        {getResultText(result.status)}
+                      </Badge>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="mt-4 p-4 bg-gray-50 rounded-lg">
+                  <h4 className="font-medium mb-2">Résumé</h4>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+                    <div>
+                      <p className="text-gray-600">Total traité</p>
+                      <p className="font-bold">{results.length}</p>
+                    </div>
+                    <div>
+                      <p className="text-gray-600">Photos envoyées</p>
+                      <p className="font-bold text-green-600">
+                        {results.filter(r => r.status === 'sent').length}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-gray-600">Non reconnus</p>
+                      <p className="font-bold text-red-600">
+                        {results.filter(r => r.status === 'no_match').length}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-gray-600">Erreurs</p>
+                      <p className="font-bold text-red-600">
+                        {results.filter(r => r.status === 'error').length}
+                      </p>
+                    </div>
                   </div>
                 </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {isProcessing && (
-          <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-            <div className="flex items-center gap-2 mb-2">
-              <div className="w-2 h-2 bg-blue-500 rounded-full animate-pulse"></div>
-              <span className="text-sm font-medium text-blue-700">
-                Traitement en cours...
-              </span>
-            </div>
-            <div className="text-sm text-blue-600">
-              Photos traitées: {processedCount} / {photos.length}
-            </div>
-            {currentProcessing && (
-              <div className="text-xs text-blue-500 mt-1">
-                En cours: {currentProcessing}
-              </div>
-            )}
-          </div>
-        )}
-
-        <div className="flex gap-3">
-          <Button 
-            onClick={handleProcessFolder} 
-            disabled={photos.length === 0 || isProcessing}
-            className="flex-1"
-          >
-            {isProcessing ? (
-              <>
-                <Pause className="h-4 w-4 mr-2" />
-                Traitement en cours...
-              </>
-            ) : (
-              <>
-                <Play className="h-4 w-4 mr-2" />
-                Traiter le dossier ({photos.length} photos)
-              </>
-            )}
-          </Button>
-        </div>
-
-        <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
-          <h4 className="font-medium text-sm mb-2">Comment ça marche :</h4>
-          <ol className="text-sm text-gray-600 space-y-1 list-decimal list-inside">
-            <li>Sélectionnez le dossier contenant toutes les photos du jour</li>
-            <li>L'IA analyse chaque photo individuellement</li>
-            <li>Les visages sont reconnus et associés aux enfants</li>
-            <li>Chaque photo est envoyée automatiquement au parent concerné</li>
-            <li>Le traitement se fait photo par photo pour éviter la surcharge</li>
-          </ol>
-        </div>
-      </CardContent>
-    </Card>
+              </CardContent>
+            </Card>
+          )}
+        </CardContent>
+      </Card>
+    </div>
   );
 };

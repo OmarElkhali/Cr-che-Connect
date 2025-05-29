@@ -1,13 +1,17 @@
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { Users, UserCheck, UserX, Crown, Trash2 } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Users, UserCheck, UserX, Crown, Trash2, Edit, Eye, EyeOff } from "lucide-react";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
+import { apiService } from "@/services/apiService";
 
 interface User {
-  id: string;
+  _id: string;
   username: string;
   email: string;
   status: 'pending' | 'approved' | 'rejected';
@@ -18,57 +22,134 @@ interface User {
 export const AccountManager = () => {
   const [users, setUsers] = useState<User[]>([]);
   const [deleteUserId, setDeleteUserId] = useState<string | null>(null);
+  const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [editForm, setEditForm] = useState({
+    username: '',
+    email: '',
+    password: '',
+    userType: 'user' as 'user' | 'admin'
+  });
+  const [showPassword, setShowPassword] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
   const { toast } = useToast();
 
   useEffect(() => {
     loadUsers();
   }, []);
 
-  const loadUsers = () => {
-    const registeredUsers = JSON.parse(localStorage.getItem('registered_users') || '[]');
-    setUsers(registeredUsers);
+  const loadUsers = async () => {
+    try {
+      const usersData = await apiService.getUsers();
+      setUsers(usersData);
+    } catch (error) {
+      toast({
+        title: "Erreur",
+        description: "Impossible de charger les utilisateurs",
+        variant: "destructive"
+      });
+    }
   };
 
-  const updateUserStatus = (userId: string, status: 'approved' | 'rejected') => {
-    const updatedUsers = users.map(user => 
-      user.id === userId ? { ...user, status } : user
-    );
-    
-    setUsers(updatedUsers);
-    localStorage.setItem('registered_users', JSON.stringify(updatedUsers));
-    
-    const user = users.find(u => u.id === userId);
-    toast({
-      title: status === 'approved' ? "Compte approuvé" : "Compte rejeté",
-      description: `${user?.username} a été ${status === 'approved' ? 'approuvé' : 'rejeté'}`
+  const updateUserStatus = async (userId: string, status: 'approved' | 'rejected') => {
+    try {
+      await apiService.updateUserStatus(userId, status);
+      await loadUsers();
+      
+      const user = users.find(u => u._id === userId);
+      toast({
+        title: status === 'approved' ? "Compte approuvé" : "Compte rejeté",
+        description: `${user?.username} a été ${status === 'approved' ? 'approuvé' : 'rejeté'}`
+      });
+    } catch (error) {
+      toast({
+        title: "Erreur",
+        description: "Impossible de mettre à jour le statut",
+        variant: "destructive"
+      });
+    }
+  };
+
+  const upgradeToAdmin = async (userId: string) => {
+    try {
+      await apiService.updateUser(userId, { userType: 'admin' });
+      await loadUsers();
+      
+      const user = users.find(u => u._id === userId);
+      toast({
+        title: "Utilisateur promu",
+        description: `${user?.username} est maintenant administrateur`
+      });
+    } catch (error) {
+      toast({
+        title: "Erreur",
+        description: "Impossible de promouvoir l'utilisateur",
+        variant: "destructive"
+      });
+    }
+  };
+
+  const deleteUser = async (userId: string) => {
+    try {
+      await apiService.deleteUser(userId);
+      await loadUsers();
+      
+      toast({
+        title: "Compte supprimé",
+        description: "L'utilisateur a été supprimé avec succès"
+      });
+      setDeleteUserId(null);
+    } catch (error) {
+      toast({
+        title: "Erreur",
+        description: "Impossible de supprimer l'utilisateur",
+        variant: "destructive"
+      });
+    }
+  };
+
+  const handleEditUser = (user: User) => {
+    setEditingUser(user);
+    setEditForm({
+      username: user.username,
+      email: user.email,
+      password: '',
+      userType: user.userType
     });
   };
 
-  const upgradeToAdmin = (userId: string) => {
-    const updatedUsers = users.map(user => 
-      user.id === userId ? { ...user, userType: 'admin' as const } : user
-    );
+  const saveUserChanges = async () => {
+    if (!editingUser) return;
     
-    setUsers(updatedUsers);
-    localStorage.setItem('registered_users', JSON.stringify(updatedUsers));
-    
-    const user = users.find(u => u.id === userId);
-    toast({
-      title: "Utilisateur promu",
-      description: `${user?.username} est maintenant administrateur`
-    });
-  };
-
-  const deleteUser = (userId: string) => {
-    const updatedUsers = users.filter(user => user.id !== userId);
-    setUsers(updatedUsers);
-    localStorage.setItem('registered_users', JSON.stringify(updatedUsers));
-    
-    toast({
-      title: "Compte supprimé",
-      description: "L'utilisateur a été supprimé avec succès"
-    });
-    setDeleteUserId(null);
+    setIsLoading(true);
+    try {
+      const updateData: any = {
+        username: editForm.username,
+        email: editForm.email,
+        userType: editForm.userType
+      };
+      
+      if (editForm.password.trim()) {
+        updateData.password = editForm.password;
+      }
+      
+      await apiService.updateUser(editingUser._id, updateData);
+      await loadUsers();
+      
+      toast({
+        title: "Profil mis à jour",
+        description: "Les modifications ont été enregistrées"
+      });
+      
+      setEditingUser(null);
+    } catch (error) {
+      toast({
+        title: "Erreur",
+        description: "Impossible de sauvegarder les modifications",
+        variant: "destructive"
+      });
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const getStatusColor = (status: string) => {
@@ -148,7 +229,7 @@ export const AccountManager = () => {
           ) : (
             <div className="space-y-4">
               {users.map((user) => (
-                <div key={user.id} className="border border-gray-200 rounded-lg p-4">
+                <div key={user._id} className="border border-gray-200 rounded-lg p-4">
                   <div className="flex items-center justify-between">
                     <div className="flex-1">
                       <div className="flex items-center gap-3 mb-2">
@@ -174,7 +255,7 @@ export const AccountManager = () => {
                         <>
                           <Button
                             size="sm"
-                            onClick={() => updateUserStatus(user.id, 'approved')}
+                            onClick={() => updateUserStatus(user._id, 'approved')}
                             className="bg-green-600 hover:bg-green-700"
                           >
                             <UserCheck className="h-4 w-4 mr-1" />
@@ -183,7 +264,7 @@ export const AccountManager = () => {
                           <Button
                             size="sm"
                             variant="outline"
-                            onClick={() => updateUserStatus(user.id, 'rejected')}
+                            onClick={() => updateUserStatus(user._id, 'rejected')}
                             className="border-red-200 text-red-600 hover:bg-red-50"
                           >
                             <UserX className="h-4 w-4 mr-1" />
@@ -196,7 +277,7 @@ export const AccountManager = () => {
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => upgradeToAdmin(user.id)}
+                          onClick={() => upgradeToAdmin(user._id)}
                           className="border-purple-200 text-purple-600 hover:bg-purple-50"
                         >
                           <Crown className="h-4 w-4 mr-1" />
@@ -204,10 +285,87 @@ export const AccountManager = () => {
                         </Button>
                       )}
 
+                      <Dialog open={editingUser?._id === user._id} onOpenChange={(open) => !open && setEditingUser(null)}>
+                        <DialogTrigger asChild>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleEditUser(user)}
+                          >
+                            <Edit className="h-4 w-4" />
+                          </Button>
+                        </DialogTrigger>
+                        <DialogContent>
+                          <DialogHeader>
+                            <DialogTitle>Modifier le profil</DialogTitle>
+                          </DialogHeader>
+                          <div className="space-y-4">
+                            <div>
+                              <Label htmlFor="edit-username">Nom d'utilisateur</Label>
+                              <Input
+                                id="edit-username"
+                                value={editForm.username}
+                                onChange={(e) => setEditForm(prev => ({ ...prev, username: e.target.value }))}
+                              />
+                            </div>
+                            <div>
+                              <Label htmlFor="edit-email">Email</Label>
+                              <Input
+                                id="edit-email"
+                                type="email"
+                                value={editForm.email}
+                                onChange={(e) => setEditForm(prev => ({ ...prev, email: e.target.value }))}
+                              />
+                            </div>
+                            <div>
+                              <Label htmlFor="edit-password">Nouveau mot de passe (optionnel)</Label>
+                              <div className="relative">
+                                <Input
+                                  id="edit-password"
+                                  type={showPassword ? "text" : "password"}
+                                  value={editForm.password}
+                                  onChange={(e) => setEditForm(prev => ({ ...prev, password: e.target.value }))}
+                                  placeholder="Laisser vide pour ne pas changer"
+                                />
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  className="absolute right-0 top-0 h-full px-3"
+                                  onClick={() => setShowPassword(!showPassword)}
+                                >
+                                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                </Button>
+                              </div>
+                            </div>
+                            <div>
+                              <Label htmlFor="edit-usertype">Type d'utilisateur</Label>
+                              <select
+                                id="edit-usertype"
+                                value={editForm.userType}
+                                onChange={(e) => setEditForm(prev => ({ ...prev, userType: e.target.value as 'user' | 'admin' }))}
+                                className="w-full p-2 border rounded-md"
+                              >
+                                <option value="user">Utilisateur</option>
+                                <option value="admin">Administrateur</option>
+                              </select>
+                            </div>
+                            <div className="flex gap-2 justify-end">
+                              <Button variant="outline" onClick={() => setEditingUser(null)}>
+                                Annuler
+                              </Button>
+                              <Button onClick={saveUserChanges} disabled={isLoading}>
+                                {isLoading ? "Enregistrement..." : "Enregistrer"}
+                              </Button>
+                            </div>
+                          </div>
+                        </DialogContent>
+                      </Dialog>
+
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => setDeleteUserId(user.id)}
+                        onClick={() => setDeleteUserId(user._id)}
                         className="border-red-200 text-red-600 hover:bg-red-50"
                       >
                         <Trash2 className="h-4 w-4" />

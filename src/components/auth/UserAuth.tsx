@@ -1,4 +1,3 @@
-
 import { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -7,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import { User, UserPlus, Eye, EyeOff } from "lucide-react";
+import { apiService } from "@/services/apiService";
 
 interface UserAuthProps {
   onLogin: (userType: 'user' | 'admin', token: string) => void;
@@ -29,53 +29,27 @@ export const UserAuth = ({ onLogin }: UserAuthProps) => {
     setIsLoading(true);
 
     try {
-      // Vérifier si c'est un admin
-      if (loginData.username === "admin" && loginData.password === "creche2024") {
+      const response = await apiService.login(loginData.username, loginData.password);
+      
+      if (response.success) {
         const token = btoa(JSON.stringify({
-          username: loginData.username,
-          userType: 'admin',
+          ...response.user,
           timestamp: Date.now(),
           expires: Date.now() + (24 * 60 * 60 * 1000)
         }));
         
         localStorage.setItem('user_token', token);
-        onLogin('admin', token);
+        onLogin(response.user.userType, token);
         
         toast({
-          title: "Connexion Admin réussie",
-          description: "Accès complet accordé"
+          title: "Connexion réussie",
+          description: `Bienvenue ${response.user.username}`
         });
-      } else {
-        // Vérifier utilisateur normal (simulation - à remplacer par vraie API)
-        const users = JSON.parse(localStorage.getItem('registered_users') || '[]');
-        const user = users.find((u: any) => 
-          u.username === loginData.username && u.password === loginData.password && u.status === 'approved'
-        );
-
-        if (user) {
-          const token = btoa(JSON.stringify({
-            username: user.username,
-            email: user.email,
-            userType: 'user',
-            timestamp: Date.now(),
-            expires: Date.now() + (24 * 60 * 60 * 1000)
-          }));
-          
-          localStorage.setItem('user_token', token);
-          onLogin('user', token);
-          
-          toast({
-            title: "Connexion réussie",
-            description: `Bienvenue ${user.username}`
-          });
-        } else {
-          throw new Error("Identifiants incorrects ou compte non approuvé");
-        }
       }
     } catch (error) {
       toast({
         title: "Erreur de connexion",
-        description: error instanceof Error ? error.message : "Erreur inconnue",
+        description: error instanceof Error ? error.message : "Erreur de connexion",
         variant: "destructive"
       });
     } finally {
@@ -96,36 +70,17 @@ export const UserAuth = ({ onLogin }: UserAuthProps) => {
         throw new Error("Le mot de passe doit contenir au moins 6 caractères");
       }
 
-      // Enregistrer l'utilisateur (simulation - à remplacer par vraie API)
-      const users = JSON.parse(localStorage.getItem('registered_users') || '[]');
-      
-      // Vérifier si l'utilisateur existe déjà
-      const existingUser = users.find((u: any) => 
-        u.username === registerData.username || u.email === registerData.email
-      );
-
-      if (existingUser) {
-        throw new Error("Nom d'utilisateur ou email déjà utilisé");
-      }
-
-      const newUser = {
-        id: Date.now().toString(),
+      await apiService.register({
         username: registerData.username,
         email: registerData.email,
-        password: registerData.password,
-        status: 'pending', // En attente d'approbation admin
-        createdAt: new Date().toISOString()
-      };
-
-      users.push(newUser);
-      localStorage.setItem('registered_users', JSON.stringify(users));
+        password: registerData.password
+      });
 
       toast({
         title: "Inscription réussie",
         description: "Votre compte est en attente d'approbation par l'administrateur"
       });
 
-      // Réinitialiser le formulaire
       setRegisterData({ username: "", email: "", password: "", confirmPassword: "" });
 
     } catch (error) {

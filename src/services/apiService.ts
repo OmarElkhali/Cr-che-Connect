@@ -1,5 +1,4 @@
-
-const API_BASE_URL = 'http://localhost:5000'; // URL de votre backend Python Flask
+const API_BASE_URL = 'http://localhost:5000';
 
 // Types pour l'API
 export interface Child {
@@ -51,6 +50,70 @@ class ApiService {
       console.error('API Error:', error);
       throw error;
     }
+  }
+
+  // Authentification
+  async login(username: string, password: string): Promise<any> {
+    return this.request('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    });
+  }
+
+  async register(userData: { username: string; email: string; password: string }): Promise<any> {
+    return this.request('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(userData),
+    });
+  }
+
+  // Gestion des utilisateurs
+  async getUsers(): Promise<any[]> {
+    return this.request('/api/users');
+  }
+
+  async updateUserStatus(userId: string, status: string): Promise<any> {
+    return this.request(`/api/users/${userId}/status`, {
+      method: 'PUT',
+      body: JSON.stringify({ status }),
+    });
+  }
+
+  async updateUser(userId: string, userData: any): Promise<any> {
+    return this.request(`/api/users/${userId}`, {
+      method: 'PUT',
+      body: JSON.stringify(userData),
+    });
+  }
+
+  async deleteUser(userId: string): Promise<any> {
+    return this.request(`/api/users/${userId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  // Statut ngrok
+  async getNgrokStatus(): Promise<any> {
+    return this.request('/api/ngrok/status');
+  }
+
+  // Statut projet
+  async getProjectStatus(): Promise<any> {
+    return this.request('/api/project/status');
+  }
+
+  // Traitement de dossiers
+  async processFolderImages(formData: FormData): Promise<any> {
+    const response = await fetch(`${API_BASE_URL}/api/folders/process`, {
+      method: 'POST',
+      body: formData,
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+
+    return await response.json();
   }
 
   // Gestion des enfants

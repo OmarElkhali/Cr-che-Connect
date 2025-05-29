@@ -2,101 +2,46 @@
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { Globe, Copy, RefreshCw, Play, Square, ExternalLink } from "lucide-react";
+import { Globe, Copy, RefreshCw, ExternalLink, CheckCircle } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { apiService } from "@/services/apiService";
 
 export const NgrokManager = () => {
-  const [ngrokUrl, setNgrokUrl] = useState("");
-  const [isRunning, setIsRunning] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
-  const [localPort, setLocalPort] = useState("5000");
+  const [lastWebhookUpdate, setLastWebhookUpdate] = useState<string | null>(null);
   const { toast } = useToast();
 
-  // Vérifier le statut de ngrok au démarrage
-  useEffect(() => {
-    checkNgrokStatus();
-  }, []);
+  // Vérification du statut ngrok en temps réel
+  const { data: ngrokStatus, isLoading, refetch } = useQuery({
+    queryKey: ['ngrok-status'],
+    queryFn: () => apiService.getNgrokStatus(),
+    refetchInterval: 5000, // Vérifier toutes les 5 secondes
+    retry: false
+  });
 
-  const checkNgrokStatus = async () => {
-    try {
-      // Tentative de récupération de l'URL ngrok depuis l'API
-      const response = await fetch('http://localhost:4040/api/tunnels');
-      if (response.ok) {
-        const data = await response.json();
-        if (data.tunnels && data.tunnels.length > 0) {
-          const tunnel = data.tunnels.find((t: any) => t.proto === 'https');
-          if (tunnel) {
-            setNgrokUrl(tunnel.public_url);
-            setIsRunning(true);
-          }
+  useEffect(() => {
+    if (ngrokStatus?.success && ngrokStatus.url) {
+      const currentTime = new Date().toLocaleTimeString();
+      if (lastWebhookUpdate !== ngrokStatus.url) {
+        setLastWebhookUpdate(ngrokStatus.url);
+        if (lastWebhookUpdate) { // Pas de notification au premier chargement
+          toast({
+            title: "Webhook mis à jour automatiquement",
+            description: `Nouvelle URL: ${ngrokStatus.url}`,
+            duration: 5000
+          });
         }
       }
-    } catch (error) {
-      // ngrok n'est pas en cours d'exécution
-      setIsRunning(false);
     }
-  };
-
-  const startNgrok = async () => {
-    setIsLoading(true);
-    try {
-      // Simulation du démarrage de ngrok
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      
-      // Générer une URL ngrok simulée
-      const randomId = Math.random().toString(36).substring(2, 15);
-      const simulatedUrl = `https://${randomId}.ngrok-free.app`;
-      
-      setNgrokUrl(simulatedUrl);
-      setIsRunning(true);
-      
-      toast({
-        title: "Ngrok démarré",
-        description: "Le tunnel ngrok a été créé avec succès",
-        duration: 5000
-      });
-    } catch (error) {
-      toast({
-        title: "Erreur",
-        description: "Impossible de démarrer ngrok. Vérifiez qu'il est installé.",
-        variant: "destructive"
-      });
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const stopNgrok = async () => {
-    setIsLoading(true);
-    try {
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      
-      setNgrokUrl("");
-      setIsRunning(false);
-      
-      toast({
-        title: "Ngrok arrêté",
-        description: "Le tunnel ngrok a été fermé"
-      });
-    } catch (error) {
-      toast({
-        title: "Erreur",
-        description: "Impossible d'arrêter ngrok",
-        variant: "destructive"
-      });
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  }, [ngrokStatus, lastWebhookUpdate, toast]);
 
   const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);
     toast({
       title: "Copié",
-      description: "URL copiée dans le presse-papiers"
+      description: "URL copiée dans le presse-papiers",
+      duration: 2000
     });
   };
 
@@ -104,149 +49,144 @@ export const NgrokManager = () => {
     window.open('http://localhost:4040', '_blank');
   };
 
+  const manualRefresh = () => {
+    refetch();
+    toast({
+      title: "Actualisation",
+      description: "Vérification du statut ngrok..."
+    });
+  };
+
   return (
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Globe className="h-5 w-5" />
-          Gestionnaire Ngrok
-          <Badge variant={isRunning ? 'default' : 'secondary'}>
-            {isRunning ? 'Actif' : 'Inactif'}
+          Gestionnaire Ngrok - Auto-Webhook
+          <Badge variant={ngrokStatus?.success ? 'default' : 'secondary'}>
+            {ngrokStatus?.success ? 'Actif' : 'Inactif'}
           </Badge>
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
-        <div>
-          <Label htmlFor="localPort">Port local à exposer</Label>
-          <Input
-            id="localPort"
-            value={localPort}
-            onChange={(e) => setLocalPort(e.target.value)}
-            placeholder="5000"
-            disabled={isRunning}
-            className="mt-1"
-          />
-          <p className="text-sm text-gray-500 mt-1">
-            Port sur lequel votre backend Flask est en cours d'exécution
-          </p>
-        </div>
-
+        
         <div className="flex gap-2">
-          {!isRunning ? (
-            <Button
-              onClick={startNgrok}
-              disabled={isLoading}
-              className="flex-1"
-            >
-              {isLoading ? (
-                <>
-                  <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
-                  Démarrage...
-                </>
-              ) : (
-                <>
-                  <Play className="h-4 w-4 mr-2" />
-                  Démarrer Ngrok
-                </>
-              )}
-            </Button>
-          ) : (
-            <Button
-              onClick={stopNgrok}
-              disabled={isLoading}
-              variant="destructive"
-              className="flex-1"
-            >
-              {isLoading ? (
-                <>
-                  <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
-                  Arrêt...
-                </>
-              ) : (
-                <>
-                  <Square className="h-4 w-4 mr-2" />
-                  Arrêter Ngrok
-                </>
-              )}
-            </Button>
-          )}
+          <Button
+            variant="outline"
+            onClick={manualRefresh}
+            disabled={isLoading}
+            className="flex-1"
+          >
+            <RefreshCw className={`h-4 w-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} />
+            Actualiser le statut
+          </Button>
           
           <Button
             variant="outline"
-            onClick={checkNgrokStatus}
-            disabled={isLoading}
+            onClick={openNgrokDashboard}
           >
-            <RefreshCw className="h-4 w-4" />
+            <ExternalLink className="h-4 w-4 mr-2" />
+            Dashboard Ngrok
           </Button>
         </div>
 
-        {isRunning && ngrokUrl && (
+        {/* Statut ngrok */}
+        <div className={`p-4 rounded-lg border ${ngrokStatus?.success ? 'border-green-200 bg-green-50' : 'border-gray-200 bg-gray-50'}`}>
+          <div className="flex items-center gap-2 mb-2">
+            <div className={`h-3 w-3 rounded-full ${ngrokStatus?.success ? 'bg-green-500' : 'bg-gray-400'}`}></div>
+            <span className="font-medium">
+              {ngrokStatus?.success ? 'Ngrok Connecté' : 'Ngrok Déconnecté'}
+            </span>
+          </div>
+          
+          {isLoading ? (
+            <p className="text-sm text-gray-600">Vérification en cours...</p>
+          ) : (
+            <p className="text-sm text-gray-600">
+              {ngrokStatus?.success 
+                ? "Auto-mise à jour du webhook activée" 
+                : ngrokStatus?.message || "Ngrok non disponible"}
+            </p>
+          )}
+        </div>
+
+        {/* URLs actives */}
+        {ngrokStatus?.success && ngrokStatus.url && (
           <div className="space-y-4 p-4 bg-green-50 rounded-lg border border-green-200">
-            <div>
-              <Label>URL Publique Ngrok</Label>
-              <div className="flex gap-2 mt-1">
-                <Input
-                  value={ngrokUrl}
-                  readOnly
-                  className="font-mono text-sm"
-                />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => copyToClipboard(ngrokUrl)}
-                >
-                  <Copy className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => window.open(ngrokUrl, '_blank')}
-                >
-                  <ExternalLink className="h-4 w-4" />
-                </Button>
+            <div className="flex items-center gap-2 mb-3">
+              <CheckCircle className="h-5 w-5 text-green-600" />
+              <span className="font-medium text-green-800">Webhook configuré automatiquement</span>
+            </div>
+            
+            <div className="space-y-3">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  URL Publique Ngrok
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    value={ngrokStatus.url}
+                    readOnly
+                    className="flex-1 px-3 py-2 border border-gray-300 rounded-md bg-white font-mono text-sm"
+                  />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => copyToClipboard(ngrokStatus.url)}
+                  >
+                    <Copy className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => window.open(ngrokStatus.url, '_blank')}
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  URL Webhook Telegram (Auto-configurée)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    value={ngrokStatus.webhook}
+                    readOnly
+                    className="flex-1 px-3 py-2 border border-gray-300 rounded-md bg-white font-mono text-sm"
+                  />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => copyToClipboard(ngrokStatus.webhook)}
+                  >
+                    <Copy className="h-4 w-4" />
+                  </Button>
+                </div>
+                <p className="text-sm text-green-700 mt-1">
+                  ✅ Cette URL est automatiquement configurée sur votre bot Telegram
+                </p>
               </div>
             </div>
 
-            <div>
-              <Label>URL Webhook Telegram</Label>
-              <div className="flex gap-2 mt-1">
-                <Input
-                  value={`${ngrokUrl}/8027350723:AAFqeG2zIm_hi3lUinA1tQC2VhggWIUG1eI`}
-                  readOnly
-                  className="font-mono text-sm"
-                />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => copyToClipboard(`${ngrokUrl}/8027350723:AAFqeG2zIm_hi3lUinA1tQC2VhggWIUG1eI`)}
-                >
-                  <Copy className="h-4 w-4" />
-                </Button>
+            {lastWebhookUpdate && (
+              <div className="text-xs text-green-600 border-t border-green-200 pt-2">
+                Dernière mise à jour automatique: {new Date().toLocaleString()}
               </div>
-              <p className="text-sm text-green-700 mt-1">
-                Utilisez cette URL pour configurer le webhook de votre bot Telegram
-              </p>
-            </div>
-
-            <Button
-              variant="outline"
-              onClick={openNgrokDashboard}
-              className="w-full"
-            >
-              <ExternalLink className="h-4 w-4 mr-2" />
-              Ouvrir le Dashboard Ngrok
-            </Button>
+            )}
           </div>
         )}
 
-        <div className="text-sm text-gray-600 space-y-2">
-          <p><strong>Instructions :</strong></p>
-          <ol className="list-decimal list-inside space-y-1">
-            <li>Assurez-vous que ngrok est installé sur votre système</li>
-            <li>Démarrez votre backend Flask sur le port spécifié</li>
-            <li>Cliquez sur "Démarrer Ngrok" pour créer le tunnel</li>
-            <li>Copiez l'URL webhook et configurez-la dans votre bot Telegram</li>
-          </ol>
+        {/* Instructions */}
+        <div className="text-sm text-gray-600 space-y-2 p-4 bg-blue-50 rounded-lg">
+          <p><strong>Fonctionnement automatique :</strong></p>
+          <ul className="list-disc list-inside space-y-1 ml-2">
+            <li>Le système surveille ngrok toutes les 5 secondes</li>
+            <li>Quand une nouvelle URL ngrok est détectée, le webhook Telegram est automatiquement mis à jour</li>
+            <li>Aucune intervention manuelle requise</li>
+            <li>Les notifications vous informent des changements d'URL</li>
+          </ul>
         </div>
       </CardContent>
     </Card>
