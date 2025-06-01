@@ -1,4 +1,3 @@
-
 import { useState, useCallback } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -11,7 +10,7 @@ import { apiService } from "@/services/apiService";
 interface ProcessResult {
   file: string;
   child?: string;
-  status: 'sent' | 'no_match' | 'no_face' | 'no_parent' | 'error';
+  status: 'sent' | 'no_match' | 'no_face' | 'no_parent' | 'no_reference' | 'error';
   error?: string;
 }
 
@@ -102,6 +101,8 @@ export const FolderUpload = () => {
         return <AlertCircle className="h-4 w-4 text-yellow-600" />;
       case 'no_parent':
         return <AlertCircle className="h-4 w-4 text-orange-600" />;
+      case 'no_reference':
+        return <AlertCircle className="h-4 w-4 text-blue-600" />;
       case 'error':
         return <XCircle className="h-4 w-4 text-red-600" />;
       default:
@@ -119,6 +120,8 @@ export const FolderUpload = () => {
         return 'Aucun visage détecté';
       case 'no_parent':
         return 'Parent non trouvé';
+      case 'no_reference':
+        return 'Aucune photo de référence';
       case 'error':
         return 'Erreur de traitement';
       default:
@@ -136,6 +139,8 @@ export const FolderUpload = () => {
         return 'bg-yellow-100 text-yellow-800';
       case 'no_parent':
         return 'bg-orange-100 text-orange-800';
+      case 'no_reference':
+        return 'bg-blue-100 text-blue-800';
       case 'error':
         return 'bg-red-100 text-red-800';
       default:
@@ -247,7 +252,7 @@ export const FolderUpload = () => {
 
                 <div className="mt-4 p-4 bg-gray-50 rounded-lg">
                   <h4 className="font-medium mb-2">Résumé</h4>
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+                  <div className="grid grid-cols-2 md:grid-cols-5 gap-4 text-sm">
                     <div>
                       <p className="text-gray-600">Total traité</p>
                       <p className="font-bold">{results.length}</p>
@@ -262,6 +267,12 @@ export const FolderUpload = () => {
                       <p className="text-gray-600">Non reconnus</p>
                       <p className="font-bold text-red-600">
                         {results.filter(r => r.status === 'no_match').length}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-gray-600">Pas de référence</p>
+                      <p className="font-bold text-blue-600">
+                        {results.filter(r => r.status === 'no_reference').length}
                       </p>
                     </div>
                     <div>
