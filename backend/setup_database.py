@@ -1,41 +1,92 @@
 
+#!/usr/bin/env python3
+"""
+Script de configuration de la base de données MongoDB pour Bot Crèche
+"""
+
 from pymongo import MongoClient
+from datetime import datetime
+import hashlib
 import os
 
-# Connexion à MongoDB
-client = MongoClient('mongodb://localhost:27017/')
-db = client['creche_bot']
-collection = db['enfants']
+def hash_password(password):
+    """Hash du mot de passe"""
+    return hashlib.sha256(password.encode()).hexdigest()
 
-# Dossier contenant les images des enfants
-path = "persons"  
-
-if not os.path.exists(path):
-    os.makedirs(path)
-    print(f"Dossier {path} créé. Ajoutez-y les photos des enfants.")
-
-# Insérer les données
-if os.listdir(path):
-    for filename in os.listdir(path):
-        if filename.lower().endswith(('.jpg', '.jpeg', '.png')):
-            name = os.path.splitext(filename)[0]
-            
-            # Vérifier si l'enfant existe déjà
-            existing = collection.find_one({"nom_enfant": name})
-            if existing:
-                print(f"{name} existe déjà dans la base de données.")
-                continue
-            
-            parent_chat_id = input(f"Entrez le chat_id Telegram du parent de {name} : ")
-            
-            data = {
-                "nom_enfant": name,
-                "photos": [filename],
-                "chat_id": parent_chat_id,
-                "statut": "actif",
-                "date_ajout": "2024-01-01T00:00:00"
+def setup_database():
+    """Configurer la base de données MongoDB"""
+    try:
+        print("🔗 Connexion à MongoDB...")
+        client = MongoClient('mongodb://localhost:27017/', serverSelectionTimeoutMS=5000)
+        
+        # Test de connexion
+        client.admin.command('ping')
+        print("✅ Connexion MongoDB réussie")
+        
+        # Créer la base de données
+        db = client['creche_bot']
+        
+        # Collections
+        users_collection = db['users']
+        children_collection = db['enfants']
+        logs_collection = db['logs']
+        
+        # Créer l'utilisateur admin par défaut
+        print("👨‍💼 Configuration utilisateur admin...")
+        admin_exists = users_collection.find_one({'username': 'admin'})
+        if not admin_exists:
+            admin_user = {
+                'username': 'admin',
+                'email': 'admin@creche.com',
+                'password': hash_password('creche2024'),
+                'status': 'approved',
+                'userType': 'admin',
+                'createdAt': datetime.now().isoformat()
             }
-            collection.insert_one(data)
-            print(f"{name} ajouté à la base de données.")
+            users_collection.insert_one(admin_user)
+            print("✅ Utilisateur admin créé")
+        else:
+            print("ℹ️ Utilisateur admin existe déjà")
+        
+        # Créer des index pour optimiser les performances
+        print("📊 Création des index...")
+        
+        # Index pour les utilisateurs
+        users_collection.create_index([('username', 1)], unique=True)
+        users_collection.create_index([('email', 1)], unique=True)
+        
+        # Index pour les enfants
+        children_collection.create_index([('nom_enfant', 1)])
+        children_collection.create_index([('chat_id', 1)])
+        
+        # Index pour les logs
+        logs_collection.create_index([('timestamp', -1)])
+        logs_collection.create_index([('type', 1)])
+        
+        print("✅ Index créés")
+        
+        # Créer les dossiers nécessaires
+        print("📁 Création des dossiers...")
+        os.makedirs('data/db', exist_ok=True)
+        os.makedirs('persons', exist_ok=True)
+        os.makedirs('temp', exist_ok=True)
+        print("✅ Dossiers créés")
+        
+        # Log de configuration
+        log_entry = {
+            'timestamp': datetime.now().isoformat(),
+            'type': 'system_setup',
+            'message': 'Base de données configurée avec succès',
+            'status': 'success'
+        }
+        logs_collection.insert_one(log_entry)
+        
+        print("🎉 Base de données configurée avec succès !")
+        return True
+        
+    except Exception as e:
+        print(f"❌ Erreur configuration base de données: {e}")
+        return False
 
-print("Configuration de la base de données terminée.")
+if __name__ == "__main__":
+    setup_database()

@@ -15,6 +15,7 @@ import hashlib
 import threading
 import time
 from bson import ObjectId
+import json
 
 app = Flask(__name__)
 CORS(app)
@@ -24,11 +25,17 @@ TOKEN = "8027350723:AAFqeG2zIm_hi3lUinA1tQC2VhggWIUG1eI"
 bot = telebot.TeleBot(TOKEN)
 
 # Configuration MongoDB
-client = MongoClient('mongodb://localhost:27017/')
-db = client['creche_bot']
-collection = db['enfants']
-logs_collection = db['logs']
-users_collection = db['users']
+try:
+    client = MongoClient('mongodb://localhost:27017/', serverSelectionTimeoutMS=5000)
+    client.admin.command('ping')
+    db = client['creche_bot']
+    collection = db['enfants']
+    logs_collection = db['logs']
+    users_collection = db['users']
+    print("✓ Connexion MongoDB réussie")
+except Exception as e:
+    print(f"✗ Erreur connexion MongoDB: {e}")
+    client = None
 
 # Variable globale pour l'URL ngrok
 current_ngrok_url = None
@@ -51,15 +58,23 @@ def load_images():
     for filename in os.listdir(persons_path):
         if filename.lower().endswith(('.png', '.jpg', '.jpeg')):
             img_path = os.path.join(persons_path, filename)
-            img = face_recognition.load_image_file(img_path)
-            encodings = face_recognition.face_encodings(img)
-            
-            if encodings:
-                known_faces.append(encodings[0])
-                classNames.append(os.path.splitext(filename)[0])
+            try:
+                img = face_recognition.load_image_file(img_path)
+                encodings = face_recognition.face_encodings(img)
+                
+                if encodings:
+                    known_faces.append(encodings[0])
+                    classNames.append(os.path.splitext(filename)[0])
+                    print(f"✓ Image chargée: {filename}")
+            except Exception as e:
+                print(f"✗ Erreur chargement image {filename}: {e}")
 
 def log_event(event_type, message, child_name=None, chat_id=None, status='success', details=None):
     """Logger un événement dans la base de données"""
+    if not client:
+        print(f"[LOG] {event_type}: {message}")
+        return
+        
     try:
         log_entry = {
             '_id': str(uuid.uuid4()),
@@ -72,8 +87,9 @@ def log_event(event_type, message, child_name=None, chat_id=None, status='succes
             'details': details
         }
         logs_collection.insert_one(log_entry)
+        print(f"✓ Log enregistré: {message}")
     except Exception as e:
-        print(f"Erreur lors de l'enregistrement du log: {e}")
+        print(f"✗ Erreur enregistrement log: {e}")
 
 def hash_password(password):
     """Hash du mot de passe"""
@@ -93,21 +109,55 @@ def check_ngrok_and_update_webhook():
                     webhook_url = f"{new_url}/{TOKEN}"
                     
                     # Mettre à jour le webhook Telegram
-                    bot.remove_webhook()
-                    bot.set_webhook(url=webhook_url)
-                    
-                    log_event('webhook_updated', f'Webhook mis à jour: {webhook_url}')
-                    print(f"Webhook mis à jour automatiquement: {webhook_url}")
-                    return True
+                    try:
+                        bot.remove_webhook()
+                        time.sleep(1)
+                        bot.set_webhook(url=webhook_url)
+                        log_event('webhook_updated', f'Webhook mis à jour: {webhook_url}')
+                        print(f"✓ Webhook mis à jour: {webhook_url}")
+                        return True
+                    except Exception as e:
+                        print(f"✗ Erreur mise à jour webhook: {e}")
     except Exception as e:
-        print(f"Erreur lors de la vérification ngrok: {e}")
+        print(f"✗ Erreur vérification ngrok: {e}")
     return False
 
 def ngrok_monitor():
     """Monitorer ngrok en arrière-plan"""
     while True:
-        check_ngrok_and_update_webhook()
-        time.sleep(30)  # Vérifier toutes les 30 secondes
+        try:
+            check_ngrok_and_update_webhook()
+            time.sleep(30)
+        except Exception as e:
+            print(f"✗ Erreur monitoring ngrok: {e}")
+            time.sleep(30)
+
+def init_admin_user():
+    """Initialiser l'utilisateur admin par défaut"""
+    if not client:
+        return
+        
+    try:
+        admin_exists = users_collection.find_one({'username': 'admin'})
+        if not admin_exists:
+            admin_user = {
+                'username': 'admin',
+                'email': 'admin@creche.com',
+                'password': hash_password('creche2024'),
+                'status': 'approved',
+                'userType': 'admin',
+                'createdAt': datetime.now().isoformat()
+            }
+            users_collection.insert_one(admin_user)
+            print("✓ Utilisateur admin créé")
+        else:
+            print("✓ Utilisateur admin existe déjà")
+    except Exception as e:
+        print(f"✗ Erreur création admin: {e}")
+
+# Initialiser au démarrage
+if client:
+    init_admin_user()
 
 # Démarrer le monitoring ngrok
 ngrok_thread = threading.Thread(target=ngrok_monitor, daemon=True)
@@ -117,13 +167,23 @@ ngrok_thread.start()
 load_images()
 
 # API Endpoints
-
 @app.route('/api/health', methods=['GET'])
 def health_check():
-    return jsonify({'success': True, 'message': 'Backend connecté'})
+    """Test de santé de l'API"""
+    mongo_status = "connected" if client else "disconnected"
+    return jsonify({
+        'success': True, 
+        'message': 'Backend connecté',
+        'mongodb': mongo_status,
+        'timestamp': datetime.now().isoformat()
+    })
 
 @app.route('/api/auth/login', methods=['POST'])
 def login():
+    """Authentification utilisateur"""
+    if not client:
+        return jsonify({'error': 'Base de données non disponible'}), 500
+        
     try:
         data = request.get_json()
         username = data.get('username')
@@ -131,18 +191,6 @@ def login():
         
         if not username or not password:
             return jsonify({'error': 'Données manquantes'}), 400
-        
-        # Vérifier admin par défaut
-        if username == "admin" and password == "creche2024":
-            return jsonify({
-                'success': True,
-                'user': {
-                    'username': 'admin',
-                    'userType': 'admin',
-                    'email': 'admin@creche.com'
-                },
-                'token': 'admin_token'
-            })
         
         # Vérifier utilisateur en base
         user = users_collection.find_one({
@@ -152,6 +200,7 @@ def login():
         })
         
         if user:
+            log_event('user_login', f'Connexion utilisateur: {username}')
             return jsonify({
                 'success': True,
                 'user': {
@@ -163,6 +212,7 @@ def login():
                 'token': str(user['_id'])
             })
         else:
+            log_event('login_failed', f'Échec connexion: {username}', status='error')
             return jsonify({'error': 'Identifiants incorrects ou compte non approuvé'}), 401
             
     except Exception as e:
@@ -171,6 +221,10 @@ def login():
 
 @app.route('/api/auth/register', methods=['POST'])
 def register():
+    """Inscription utilisateur"""
+    if not client:
+        return jsonify({'error': 'Base de données non disponible'}), 500
+        
     try:
         data = request.get_json()
         username = data.get('username')
@@ -209,11 +263,15 @@ def register():
 
 @app.route('/api/users', methods=['GET'])
 def get_users():
+    """Récupérer tous les utilisateurs"""
+    if not client:
+        return jsonify({'error': 'Base de données non disponible'}), 500
+        
     try:
         users = list(users_collection.find())
         for user in users:
             user['_id'] = str(user['_id'])
-            user.pop('password', None)  # Ne pas retourner le mot de passe
+            user.pop('password', None)
         return jsonify(users)
     except Exception as e:
         print(f"Erreur get_users: {e}")
@@ -221,17 +279,24 @@ def get_users():
 
 @app.route('/api/users/<user_id>/status', methods=['PUT'])
 def update_user_status(user_id):
+    """Mettre à jour le statut d'un utilisateur"""
+    if not client:
+        return jsonify({'error': 'Base de données non disponible'}), 500
+        
     try:
         data = request.get_json()
         status = data.get('status')
         
-        users_collection.update_one(
+        result = users_collection.update_one(
             {'_id': ObjectId(user_id)},
-            {'$set': {'status': status}}
+            {'$set': {'status': status, 'updatedAt': datetime.now().isoformat()}}
         )
         
-        log_event('user_status_updated', f'Statut utilisateur mis à jour: {status}')
-        return jsonify({'success': True})
+        if result.modified_count > 0:
+            log_event('user_status_updated', f'Statut utilisateur mis à jour: {status}')
+            return jsonify({'success': True})
+        else:
+            return jsonify({'error': 'Utilisateur non trouvé'}), 404
         
     except Exception as e:
         print(f"Erreur update_user_status: {e}")
@@ -239,10 +304,14 @@ def update_user_status(user_id):
 
 @app.route('/api/users/<user_id>', methods=['PUT'])
 def update_user(user_id):
+    """Mettre à jour un utilisateur"""
+    if not client:
+        return jsonify({'error': 'Base de données non disponible'}), 500
+        
     try:
         data = request.get_json()
         
-        update_data = {}
+        update_data = {'updatedAt': datetime.now().isoformat()}
         if 'username' in data:
             update_data['username'] = data['username']
         if 'email' in data:
@@ -252,12 +321,16 @@ def update_user(user_id):
         if 'userType' in data:
             update_data['userType'] = data['userType']
         
-        users_collection.update_one(
+        result = users_collection.update_one(
             {'_id': ObjectId(user_id)},
             {'$set': update_data}
         )
         
-        return jsonify({'success': True})
+        if result.modified_count > 0:
+            log_event('user_updated', f'Utilisateur mis à jour: {user_id}')
+            return jsonify({'success': True})
+        else:
+            return jsonify({'error': 'Utilisateur non trouvé'}), 404
         
     except Exception as e:
         print(f"Erreur update_user: {e}")
@@ -265,16 +338,24 @@ def update_user(user_id):
 
 @app.route('/api/users/<user_id>', methods=['DELETE'])
 def delete_user(user_id):
+    """Supprimer un utilisateur"""
+    if not client:
+        return jsonify({'error': 'Base de données non disponible'}), 500
+        
     try:
-        users_collection.delete_one({'_id': ObjectId(user_id)})
-        log_event('user_deleted', f'Utilisateur supprimé: {user_id}')
-        return jsonify({'success': True})
+        result = users_collection.delete_one({'_id': ObjectId(user_id)})
+        if result.deleted_count > 0:
+            log_event('user_deleted', f'Utilisateur supprimé: {user_id}')
+            return jsonify({'success': True})
+        else:
+            return jsonify({'error': 'Utilisateur non trouvé'}), 404
     except Exception as e:
         print(f"Erreur delete_user: {e}")
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/ngrok/status', methods=['GET'])
 def get_ngrok_status():
+    """Récupérer le statut de ngrok"""
     try:
         response = requests.get('http://localhost:4040/api/tunnels', timeout=5)
         if response.status_code == 200:
@@ -283,27 +364,31 @@ def get_ngrok_status():
                 return jsonify({
                     'success': True,
                     'url': tunnels[0]['public_url'],
-                    'webhook': f"{tunnels[0]['public_url']}/{TOKEN}"
+                    'webhook': f"{tunnels[0]['public_url']}/{TOKEN}",
+                    'status': 'active'
                 })
-        return jsonify({'success': False, 'message': 'Ngrok non disponible'})
+        return jsonify({'success': False, 'message': 'Ngrok non disponible', 'status': 'inactive'})
     except Exception as e:
         print(f"Erreur ngrok_status: {e}")
-        return jsonify({'success': False, 'message': str(e)})
+        return jsonify({'success': False, 'message': str(e), 'status': 'error'})
 
 @app.route('/api/project/status', methods=['GET'])
 def get_project_status():
+    """Récupérer le statut du projet"""
     try:
-        # Vérifier les services réels
         services = {}
         
         # MongoDB
         try:
-            client.admin.command('ping')
-            services['mongodb'] = 'running'
+            if client:
+                client.admin.command('ping')
+                services['mongodb'] = 'running'
+            else:
+                services['mongodb'] = 'stopped'
         except:
             services['mongodb'] = 'stopped'
         
-        # Backend Flask (toujours running si on répond)
+        # Backend Flask
         services['backend'] = 'running'
         
         # Ngrok
@@ -313,7 +398,18 @@ def get_project_status():
         except:
             services['ngrok'] = 'stopped'
         
-        return jsonify({'services': services})
+        # Bot Telegram
+        try:
+            bot_info = bot.get_me()
+            services['telegram_bot'] = 'running' if bot_info else 'stopped'
+        except:
+            services['telegram_bot'] = 'stopped'
+        
+        return jsonify({
+            'services': services,
+            'timestamp': datetime.now().isoformat(),
+            'database_connected': client is not None
+        })
         
     except Exception as e:
         print(f"Erreur project_status: {e}")
@@ -321,6 +417,10 @@ def get_project_status():
 
 @app.route('/api/children', methods=['GET'])
 def get_children():
+    """Récupérer tous les enfants"""
+    if not client:
+        return jsonify({'error': 'Base de données non disponible'}), 500
+        
     try:
         children = list(collection.find())
         for child in children:
@@ -332,6 +432,10 @@ def get_children():
 
 @app.route('/api/children', methods=['POST'])
 def add_child():
+    """Ajouter un enfant"""
+    if not client:
+        return jsonify({'error': 'Base de données non disponible'}), 500
+        
     try:
         nom_enfant = request.form.get('nom_enfant')
         chat_id = request.form.get('chat_id')
@@ -351,10 +455,10 @@ def add_child():
             photos = request.files.getlist('photos')
             photo_names = []
             
-            for photo in photos:
+            for i, photo in enumerate(photos):
                 if photo.filename:
                     # Sauvegarder dans le dossier persons
-                    filename = f"{nom_enfant}_{len(photo_names)}.jpg"
+                    filename = f"{nom_enfant}_{i}.jpg"
                     photo_path = os.path.join('persons', filename)
                     photo.save(photo_path)
                     photo_names.append(filename)
@@ -376,15 +480,24 @@ def add_child():
 
 @app.route('/api/children/<child_id>', methods=['PUT'])
 def update_child(child_id):
+    """Mettre à jour un enfant"""
+    if not client:
+        return jsonify({'error': 'Base de données non disponible'}), 500
+        
     try:
         data = request.get_json()
+        data['updatedAt'] = datetime.now().isoformat()
         
-        collection.update_one(
+        result = collection.update_one(
             {'_id': ObjectId(child_id)},
             {'$set': data}
         )
         
-        return jsonify({'success': True})
+        if result.modified_count > 0:
+            log_event('child_updated', f'Enfant mis à jour: {child_id}')
+            return jsonify({'success': True})
+        else:
+            return jsonify({'error': 'Enfant non trouvé'}), 404
         
     except Exception as e:
         print(f"Erreur update_child: {e}")
@@ -392,14 +505,31 @@ def update_child(child_id):
 
 @app.route('/api/children/<child_id>', methods=['DELETE'])
 def delete_child(child_id):
+    """Supprimer un enfant"""
+    if not client:
+        return jsonify({'error': 'Base de données non disponible'}), 500
+        
     try:
-        collection.delete_one({'_id': ObjectId(child_id)})
+        # Récupérer les infos avant suppression
+        child = collection.find_one({'_id': ObjectId(child_id)})
         
-        # Recharger les images
-        load_images()
+        result = collection.delete_one({'_id': ObjectId(child_id)})
         
-        log_event('child_deleted', f'Enfant supprimé: {child_id}')
-        return jsonify({'success': True})
+        if result.deleted_count > 0:
+            # Supprimer les photos associées
+            if child and 'photos' in child:
+                for photo in child['photos']:
+                    photo_path = os.path.join('persons', photo)
+                    if os.path.exists(photo_path):
+                        os.remove(photo_path)
+            
+            # Recharger les images
+            load_images()
+            
+            log_event('child_deleted', f'Enfant supprimé: {child_id}')
+            return jsonify({'success': True})
+        else:
+            return jsonify({'error': 'Enfant non trouvé'}), 404
         
     except Exception as e:
         print(f"Erreur delete_child: {e}")
@@ -407,8 +537,12 @@ def delete_child(child_id):
 
 @app.route('/api/logs', methods=['GET'])
 def get_logs():
+    """Récupérer les logs"""
+    if not client:
+        return jsonify({'error': 'Base de données non disponible'}), 500
+        
     try:
-        logs = list(logs_collection.find().sort('timestamp', -1).limit(50))
+        logs = list(logs_collection.find().sort('timestamp', -1).limit(100))
         for log in logs:
             if '_id' in log:
                 log['_id'] = str(log['_id'])
@@ -419,6 +553,16 @@ def get_logs():
 
 @app.route('/api/stats', methods=['GET'])
 def get_stats():
+    """Récupérer les statistiques"""
+    if not client:
+        return jsonify({
+            'totalChildren': 0,
+            'imagesProcessedToday': 0,
+            'successRate': 0,
+            'botStatus': 'offline',
+            'lastActivity': datetime.now().isoformat()
+        })
+        
     try:
         total_children = collection.count_documents({})
         
@@ -434,11 +578,18 @@ def get_stats():
         total_images = logs_collection.count_documents({'type': 'image_received'})
         success_rate = (total_matches / total_images * 100) if total_images > 0 else 0
         
+        # Statut du bot
+        try:
+            bot.get_me()
+            bot_status = 'online'
+        except:
+            bot_status = 'offline'
+        
         return jsonify({
             'totalChildren': total_children,
             'imagesProcessedToday': images_today,
             'successRate': round(success_rate, 1),
-            'botStatus': 'online',
+            'botStatus': bot_status,
             'lastActivity': datetime.now().isoformat()
         })
         
@@ -448,6 +599,10 @@ def get_stats():
 
 @app.route('/api/folders/process', methods=['POST'])
 def process_folder():
+    """Traiter un dossier d'images"""
+    if not client:
+        return jsonify({'error': 'Base de données non disponible'}), 500
+        
     try:
         files = request.files.getlist('images')
         if not files:
@@ -458,61 +613,88 @@ def process_folder():
         
         for file in files:
             try:
+                log_event('image_received', f'Traitement image: {file.filename}')
+                
                 # Sauvegarder temporairement
-                temp_path = f"temp_{file.filename}"
+                temp_path = f"temp_{uuid.uuid4().hex}_{file.filename}"
                 file.save(temp_path)
                 
                 # Traitement de reconnaissance faciale
                 img = cv2.imread(temp_path)
+                if img is None:
+                    results.append({
+                        'file': file.filename,
+                        'status': 'error',
+                        'error': 'Impossible de lire l\'image'
+                    })
+                    continue
+                
                 rgb_img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
                 face_locations = face_recognition.face_locations(rgb_img)
                 face_encodings = face_recognition.face_encodings(rgb_img, face_locations)
                 
-                if face_encodings:
+                if face_encodings and known_faces:
+                    match_found = False
                     for encoding in face_encodings:
-                        matches = face_recognition.compare_faces(known_faces, encoding)
-                        if any(matches):
-                            match_index = np.argmin(face_recognition.face_distance(known_faces, encoding))
-                            child_name = classNames[match_index]
-                            
-                            # Trouver le parent
-                            parent_data = collection.find_one({"nom_enfant": child_name})
-                            if parent_data:
-                                # Envoyer la photo au parent
-                                with open(temp_path, 'rb') as photo:
-                                    bot.send_photo(
-                                        parent_data["chat_id"],
-                                        photo,
-                                        caption=f"Photo de {child_name} prise aujourd'hui ! 📸"
-                                    )
+                        if len(known_faces) > 0:
+                            matches = face_recognition.compare_faces(known_faces, encoding, tolerance=0.6)
+                            if any(matches):
+                                face_distances = face_recognition.face_distance(known_faces, encoding)
+                                match_index = np.argmin(face_distances)
+                                child_name = classNames[match_index]
                                 
-                                results.append({
-                                    'file': file.filename,
-                                    'child': child_name,
-                                    'status': 'sent'
-                                })
-                                processed_count += 1
-                                
-                                log_event('match_found', f'Enfant {child_name} identifié et photo envoyée', child_name, parent_data["chat_id"])
-                            else:
-                                results.append({
-                                    'file': file.filename,
-                                    'child': child_name,
-                                    'status': 'no_parent'
-                                })
-                        else:
-                            results.append({
-                                'file': file.filename,
-                                'status': 'no_match'
-                            })
+                                # Trouver le parent
+                                parent_data = collection.find_one({"nom_enfant": child_name})
+                                if parent_data:
+                                    try:
+                                        # Envoyer la photo au parent
+                                        with open(temp_path, 'rb') as photo:
+                                            bot.send_photo(
+                                                parent_data["chat_id"],
+                                                photo,
+                                                caption=f"Photo de {child_name} prise aujourd'hui ! 📸"
+                                            )
+                                        
+                                        results.append({
+                                            'file': file.filename,
+                                            'child': child_name,
+                                            'status': 'sent'
+                                        })
+                                        processed_count += 1
+                                        match_found = True
+                                        
+                                        log_event('match_found', f'Enfant {child_name} identifié et photo envoyée', child_name, parent_data["chat_id"])
+                                        break
+                                    except Exception as e:
+                                        results.append({
+                                            'file': file.filename,
+                                            'child': child_name,
+                                            'status': 'error',
+                                            'error': f'Erreur envoi Telegram: {str(e)}'
+                                        })
+                                else:
+                                    results.append({
+                                        'file': file.filename,
+                                        'child': child_name,
+                                        'status': 'no_parent'
+                                    })
+                                    match_found = True
+                                    break
+                    
+                    if not match_found:
+                        results.append({
+                            'file': file.filename,
+                            'status': 'no_match'
+                        })
                 else:
                     results.append({
                         'file': file.filename,
-                        'status': 'no_face'
+                        'status': 'no_face' if not face_encodings else 'no_reference'
                     })
                 
                 # Nettoyer le fichier temporaire
-                os.remove(temp_path)
+                if os.path.exists(temp_path):
+                    os.remove(temp_path)
                 
             except Exception as e:
                 results.append({
@@ -520,8 +702,10 @@ def process_folder():
                     'status': 'error',
                     'error': str(e)
                 })
+                if 'temp_path' in locals() and os.path.exists(temp_path):
+                    os.remove(temp_path)
         
-        log_event('folder_processed', f'{processed_count} photos traitées et envoyées')
+        log_event('folder_processed', f'{processed_count} photos traitées et envoyées sur {len(files)} total')
         
         return jsonify({
             'success': True,
@@ -536,11 +720,24 @@ def process_folder():
 
 @app.route('/api/bot/restart', methods=['POST'])
 def restart_bot():
+    """Redémarrer le bot"""
     try:
         # Recharger les images
         load_images()
-        log_event('bot_restarted', 'Bot redémarré manuellement')
-        return jsonify({'success': True, 'message': 'Bot redémarré avec succès'})
+        
+        # Tester la connexion du bot
+        try:
+            bot.get_me()
+            bot_status = 'online'
+        except Exception as e:
+            bot_status = f'error: {str(e)}'
+        
+        log_event('bot_restarted', f'Bot redémarré - Statut: {bot_status}')
+        return jsonify({
+            'success': True, 
+            'message': f'Bot redémarré - Statut: {bot_status}',
+            'images_loaded': len(known_faces)
+        })
     except Exception as e:
         print(f"Erreur restart_bot: {e}")
         return jsonify({'success': False, 'message': str(e)})
@@ -548,10 +745,54 @@ def restart_bot():
 # Handlers Telegram
 @bot.message_handler(commands=['start'])
 def start_message(message):
-    bot.reply_to(message, "Bonjour ! Envoyez-moi une photo et je vais identifier l'enfant.")
+    """Commande /start du bot"""
+    try:
+        welcome_msg = """
+🤖 Bonjour ! Je suis le Bot Crèche Connect !
+
+📸 Envoyez-moi une photo et je vais identifier l'enfant automatiquement.
+👨‍👩‍👧‍👦 Les photos seront ensuite envoyées directement aux parents !
+
+ℹ️ Commandes disponibles :
+/start - Afficher ce message
+/help - Aide et informations
+        """
+        bot.reply_to(message, welcome_msg)
+        log_event('bot_start', f'Commande /start de {message.from_user.username}', chat_id=str(message.chat.id))
+    except Exception as e:
+        print(f"Erreur start_message: {e}")
+
+@bot.message_handler(commands=['help'])
+def help_message(message):
+    """Commande /help du bot"""
+    try:
+        help_msg = """
+🆘 Aide Bot Crèche Connect
+
+📷 Comment ça marche :
+1. Envoyez une photo d'un enfant
+2. Je reconnais automatiquement l'enfant
+3. J'envoie la photo aux parents
+
+⚠️ Important :
+- L'enfant doit être enregistré dans le système
+- Une seule personne par photo pour une meilleure reconnaissance
+- Photos claires et visage bien visible
+
+💬 Support : Contactez l'administrateur de la crèche
+        """
+        bot.reply_to(message, help_msg)
+        log_event('bot_help', f'Commande /help de {message.from_user.username}', chat_id=str(message.chat.id))
+    except Exception as e:
+        print(f"Erreur help_message: {e}")
 
 @bot.message_handler(content_types=['photo'])
 def handle_photo(message):
+    """Traiter les photos reçues"""
+    if not client:
+        bot.reply_to(message, "❌ Base de données non disponible. Contactez l'administrateur.")
+        return
+        
     try:
         log_event('image_received', 'Image reçue via Telegram', chat_id=str(message.chat.id))
         
@@ -571,59 +812,93 @@ def handle_photo(message):
         face_locations = face_recognition.face_locations(rgb_img)
         face_encodings = face_recognition.face_encodings(rgb_img, face_locations)
         
-        if face_encodings:
+        if face_encodings and known_faces:
             for encoding in face_encodings:
-                matches = face_recognition.compare_faces(known_faces, encoding)
+                matches = face_recognition.compare_faces(known_faces, encoding, tolerance=0.6)
                 if any(matches):
-                    match_index = np.argmin(face_recognition.face_distance(known_faces, encoding))
+                    face_distances = face_recognition.face_distance(known_faces, encoding)
+                    match_index = np.argmin(face_distances)
                     child_name = classNames[match_index]
+                    confidence = 1 - face_distances[match_index]
                     
                     # Trouver le parent
                     parent_data = collection.find_one({"nom_enfant": child_name})
                     if parent_data:
-                        # Envoyer au parent
-                        with open(temp_path, 'rb') as photo:
-                            bot.send_photo(
-                                parent_data["chat_id"],
-                                photo,
-                                caption=f"Photo de {child_name} prise aujourd'hui ! 📸"
-                            )
-                        
-                        log_event('match_found', f'Enfant {child_name} identifié et photo envoyée', child_name, parent_data["chat_id"])
-                        bot.reply_to(message, f"Photo de {child_name} envoyée au parent !")
+                        try:
+                            # Envoyer au parent
+                            with open(temp_path, 'rb') as photo:
+                                bot.send_photo(
+                                    parent_data["chat_id"],
+                                    photo,
+                                    caption=f"📸 Photo de {child_name} prise aujourd'hui !\n🤖 Confiance: {confidence:.1%}"
+                                )
+                            
+                            log_event('match_found', f'Enfant {child_name} identifié et photo envoyée (confiance: {confidence:.1%})', child_name, parent_data["chat_id"])
+                            bot.reply_to(message, f"✅ Photo de {child_name} envoyée au parent ! (Confiance: {confidence:.1%})")
+                        except Exception as e:
+                            bot.reply_to(message, f"❌ Erreur envoi photo pour {child_name}: {str(e)}")
+                            log_event('error', f'Erreur envoi photo: {str(e)}', status='error')
                     else:
-                        bot.reply_to(message, f"Enfant {child_name} reconnu mais pas de parent associé.")
-                else:
-                    log_event('error', 'Aucun enfant identifié', status='warning')
-                    bot.reply_to(message, "Désolé, je ne reconnais pas cet enfant.")
-        else:
+                        bot.reply_to(message, f"⚠️ Enfant {child_name} reconnu mais pas de parent associé.")
+                        log_event('error', f'Parent non trouvé pour {child_name}', status='warning')
+                    break
+            else:
+                log_event('error', 'Aucun enfant identifié', status='warning')
+                bot.reply_to(message, "❌ Désolé, je ne reconnais pas cet enfant. Vérifiez que l'enfant est enregistré dans le système.")
+        elif not face_encodings:
             log_event('error', 'Aucun visage détecté dans l\'image', status='warning')
-            bot.reply_to(message, "Aucun visage détecté dans l'image.")
+            bot.reply_to(message, "❌ Aucun visage détecté dans l'image. Assurez-vous que le visage est bien visible.")
+        else:
+            log_event('error', 'Aucune référence d\'enfant dans le système', status='warning')
+            bot.reply_to(message, "❌ Aucune référence d'enfant dans le système. Contactez l'administrateur.")
         
         # Nettoyer
-        os.remove(temp_path)
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
         
     except Exception as e:
         print(f"Erreur handle_photo: {e}")
         log_event('error', f'Erreur traitement photo: {str(e)}', status='error')
-        bot.reply_to(message, "Erreur lors du traitement de l'image.")
+        bot.reply_to(message, "❌ Erreur lors du traitement de l'image. Réessayez ou contactez l'administrateur.")
+
+@bot.message_handler(func=lambda message: True)
+def handle_all_messages(message):
+    """Gérer tous les autres types de messages"""
+    try:
+        help_msg = """
+🤖 Je ne comprends que les photos !
+
+📸 Envoyez-moi une photo pour identifier un enfant.
+📋 Commandes disponibles : /start, /help
+        """
+        bot.reply_to(message, help_msg)
+    except Exception as e:
+        print(f"Erreur handle_all_messages: {e}")
+
+def start_telegram_bot():
+    """Démarrer le bot Telegram"""
+    try:
+        print("🤖 Démarrage du bot Telegram...")
+        bot.polling(none_stop=True, interval=1)
+    except Exception as e:
+        print(f"❌ Erreur bot Telegram: {e}")
+        time.sleep(5)
+        start_telegram_bot()  # Redémarrage automatique
 
 if __name__ == '__main__':
-    print("Démarrage du backend Bot Crèche...")
-    print("API disponible sur http://localhost:5000")
-    print("Monitoring ngrok automatique activé")
+    print("🚀 Démarrage du Backend Bot Crèche...")
+    print("📡 API disponible sur http://localhost:5000")
+    print("🔄 Monitoring ngrok automatique activé")
     
     # Vérification initiale de ngrok
     check_ngrok_and_update_webhook()
     
     # Démarrer le bot Telegram en arrière-plan
-    def start_bot():
-        try:
-            bot.polling(none_stop=True)
-        except Exception as e:
-            print(f"Erreur bot Telegram: {e}")
-    
-    bot_thread = threading.Thread(target=start_bot, daemon=True)
+    bot_thread = threading.Thread(target=start_telegram_bot, daemon=True)
     bot_thread.start()
     
-    app.run(host='0.0.0.0', port=5000, debug=True)
+    # Démarrer le serveur Flask
+    try:
+        app.run(host='0.0.0.0', port=5000, debug=False, threaded=True)
+    except Exception as e:
+        print(f"❌ Erreur démarrage serveur: {e}")
