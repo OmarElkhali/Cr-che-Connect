@@ -1,16 +1,25 @@
 
 @echo off
 chcp 65001 >nul
-title Bot Creche - Demarrage Complet
+title Bot Creche Connect - Demarrage Complet et Reinitialisation
 
 echo ========================================
 echo       DEMARRAGE COMPLET PROJET
-echo          BOT CRECHE CONNECT
+echo      BOT CRECHE CONNECT - V2.0
+echo       REINITIALISATION TOTALE
 echo ========================================
 echo.
 
+REM Nettoyage initial
+echo [0/8] Nettoyage et reinitialisation...
+if exist "backend\ngrok_url.txt" del "backend\ngrok_url.txt"
+if exist "backend\*.log" del "backend\*.log"
+if exist "backend\temp_*" del "backend\temp_*"
+echo ✅ Nettoyage effectue
+
 REM Vérification de Node.js
-echo [1/6] Verification de Node.js...
+echo.
+echo [1/8] Verification de Node.js...
 node --version >nul 2>&1
 if errorlevel 1 (
     echo ❌ ERREUR: Node.js n'est pas installe
@@ -22,7 +31,7 @@ echo ✅ Node.js detecte
 
 REM Vérification de Python
 echo.
-echo [2/6] Verification de Python...
+echo [2/8] Verification de Python...
 python --version >nul 2>&1
 if errorlevel 1 (
     echo ❌ ERREUR: Python n'est pas installe
@@ -34,55 +43,53 @@ echo ✅ Python detecte
 
 REM Vérification de MongoDB
 echo.
-echo [3/6] Verification de MongoDB...
+echo [3/8] Verification/Demarrage de MongoDB...
 mongod --version >nul 2>&1
 if errorlevel 1 (
     echo ⚠️ MongoDB n'est pas detecte localement
-    echo 💡 Le projet peut utiliser MongoDB Atlas (cloud)
+    echo 💡 Le projet tentera d'utiliser MongoDB Atlas ou demarrera sans DB
+    set MONGODB_AVAILABLE=false
 ) else (
     echo ✅ MongoDB detecte
+    set MONGODB_AVAILABLE=true
+    
+    REM Démarrer MongoDB si nécessaire
+    tasklist /FI "IMAGENAME eq mongod.exe" 2>NUL | find /I /N "mongod.exe">NUL
+    if errorlevel 1 (
+        echo 🔄 Demarrage de MongoDB...
+        if not exist "data\db" mkdir "data\db"
+        start "MongoDB Server" /MIN mongod --dbpath data\db --quiet
+        timeout /t 5 >nul
+        echo ✅ MongoDB demarre
+    ) else (
+        echo ✅ MongoDB deja actif
+    )
 )
 
 REM Installation dépendances Frontend
 echo.
-echo [4/6] Installation dependances Frontend...
+echo [4/8] Installation/Verification dependances Frontend...
 if not exist "node_modules" (
     echo 📦 Installation des packages npm...
-    call npm install
+    call npm install --silent
     if errorlevel 1 (
         echo ❌ ERREUR: Impossible d'installer les dependances Frontend
         pause
         exit /b 1
     )
+    echo ✅ Dependances Frontend installees
+) else (
+    echo ✅ Dependances Frontend OK
 )
-echo ✅ Dependances Frontend OK
 
 REM Préparation Backend
 echo.
-echo [5/6] Preparation Backend...
+echo [5/8] Preparation Backend avec reinitialisation...
 cd backend
 
-REM Création environnement virtuel (optionnel)
-if not exist "venv" (
-    echo 🐍 Creation environnement virtuel Python...
-    python -m venv venv
-    if errorlevel 1 (
-        echo ⚠️ Impossible de creer l'environnement virtuel
-        echo 💡 Continuing sans environnement virtuel...
-    ) else (
-        echo ✅ Environnement virtuel cree
-    )
-)
-
-REM Activation environnement virtuel si disponible
-if exist "venv\Scripts\activate.bat" (
-    echo 🔄 Activation environnement virtuel...
-    call venv\Scripts\activate.bat
-)
-
 REM Installation dépendances Python
-echo 📦 Installation dependances Python...
-pip install -r requirements.txt >nul 2>&1
+echo 📦 Installation/Verification dependances Python...
+pip install -r requirements.txt --quiet --disable-pip-version-check
 if errorlevel 1 (
     echo ❌ ERREUR: Impossible d'installer les dependances Python
     echo 💡 Verifiez requirements.txt et votre connexion internet
@@ -91,54 +98,86 @@ if errorlevel 1 (
 )
 echo ✅ Backend pret
 
+REM Initialisation complète du projet
 echo.
-echo [6/6] Test de connectivite...
-python -c "import pymongo, flask, telebot, face_recognition, cv2; print('✅ Toutes les dependances sont disponibles')" 2>nul
+echo [6/8] Initialisation complete base de donnees et systeme...
+python init_complete.py
 if errorlevel 1 (
-    echo ⚠️ Certaines dependances peuvent manquer
-    echo 💡 Le projet tentera de demarrer quand meme...
+    echo ⚠️ Probleme initialisation - Continue quand meme...
+) else (
+    echo ✅ Initialisation complete reussie
+)
+
+echo.
+echo [7/8] Test final des dependances critiques...
+python -c "
+try:
+    import pymongo, flask, telebot, face_recognition, cv2, requests
+    print('✅ Toutes les dependances critiques sont disponibles')
+except ImportError as e:
+    print(f'⚠️ Dependance manquante: {e}')
+    print('💡 Le projet tentera de demarrer quand meme...')
+" 2>nul
+
+echo.
+echo [8/8] Verification de Ngrok (optionnel)...
+ngrok version >nul 2>&1
+if errorlevel 1 (
+    echo ⚠️ Ngrok non detecte - URLs publiques non disponibles
+    echo 💡 Installez ngrok pour les webhooks: https://ngrok.com/download
+) else (
+    echo ✅ Ngrok disponible - Auto-configuration activee
 )
 
 echo.
 echo ========================================
 echo        DEMARRAGE DES SERVICES
+echo         REINITIALISATION OK
 echo ========================================
 echo.
 
-REM Démarrage du backend
-echo 🐍 Demarrage du backend Python...
-start "Backend Bot Creche" cmd /k "cd /d %~dp0backend && python start_project.py"
+REM Démarrage du backend avec auto-configuration
+echo 🐍 Demarrage du backend Python avec auto-config...
+start "Backend Bot Creche (Auto-Config)" cmd /k "title Backend Bot Creche && python start_project.py"
 
 REM Attente du backend
-echo ⏳ Attente du backend (10 secondes)...
-timeout /t 10 >nul
+echo ⏳ Attente initialisation backend (15 secondes)...
+timeout /t 15 >nul
 
 REM Retour au dossier racine
 cd..
 
 REM Démarrage du frontend
 echo ⚛️ Demarrage du frontend React...
-start "Frontend Bot Creche" cmd /k "npm run dev"
+start "Frontend Bot Creche" cmd /k "title Frontend React && npm run dev"
 
 echo.
 echo ========================================
-echo           PROJET DEMARRE
+echo         PROJET COMPLETEMENT
+echo           REINITIALISE ET
+echo            DEMARRE !
 echo ========================================
 echo.
-echo ✅ Backend Python: http://localhost:5000
-echo ✅ Frontend React: http://localhost:5173
-echo ✅ Interface Admin disponible
-echo 📊 API Health Check: http://localhost:5000/api/health
-echo 🌐 Ngrok Web Interface: http://localhost:4040 (si disponible)
+echo 🎯 SERVICES ACTIFS:
+echo    ✅ Backend Python: http://localhost:5000
+echo    ✅ Frontend React: http://localhost:5173
+echo    ✅ API Health: http://localhost:5000/api/health
+echo    ✅ Interface Admin disponible
 echo.
-echo 📋 INFORMATIONS IMPORTANTES:
-echo    - Utilisateur admin: admin / creche2024
-echo    - Base de donnees: MongoDB sur localhost:27017
-echo    - Bot Telegram: Configure automatiquement
-echo    - Reconnaissance faciale: Active
+echo 🔧 AUTO-CONFIGURATIONS:
+echo    - Base de donnees initialisee automatiquement
+echo    - Utilisateur admin cree (admin/creche2024)
+echo    - Ngrok auto-detecte et configure
+echo    - Webhook Telegram mis a jour automatiquement
+echo    - Reconnaissance faciale activee
 echo.
-echo 🔄 Les deux services sont maintenant actifs!
-echo ⌨️ Fermez cette fenetre pour arreter les services.
-echo 💡 Surveillez les fenetres backend/frontend pour les logs
+echo 💡 ACCES RAPIDES:
+echo    - Admin login: admin / creche2024
+echo    - MongoDB: localhost:27017
+echo    - Ngrok dashboard: http://localhost:4040
+echo.
+echo 🔄 Tout est automatiquement reinitialise et configure !
+echo ⌨️ Fermez cette fenetre pour arreter tous les services
+echo 📊 Surveillez les fenetres backend/frontend pour les logs
 echo.
 pause

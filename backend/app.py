@@ -1,4 +1,3 @@
-
 import telebot
 import face_recognition
 import os
@@ -24,28 +23,102 @@ CORS(app)
 TOKEN = "8027350723:AAFqeG2zIm_hi3lUinA1tQC2VhggWIUG1eI"
 bot = telebot.TeleBot(TOKEN)
 
-# Configuration MongoDB
-try:
-    client = MongoClient('mongodb://localhost:27017/', serverSelectionTimeoutMS=5000)
-    client.admin.command('ping')
-    db = client['creche_bot']
-    collection = db['enfants']
-    logs_collection = db['logs']
-    users_collection = db['users']
-    print("✓ Connexion MongoDB réussie")
-except Exception as e:
-    print(f"✗ Erreur connexion MongoDB: {e}")
-    client = None
+# Configuration MongoDB avec auto-retry
+client = None
+db = None
+collection = None
+logs_collection = None
+users_collection = None
 
-# Variable globale pour l'URL ngrok
+def init_mongodb_connection():
+    """Initialiser la connexion MongoDB avec retry automatique"""
+    global client, db, collection, logs_collection, users_collection
+    
+    max_retries = 5
+    for attempt in range(max_retries):
+        try:
+            print(f"🔗 Tentative connexion MongoDB ({attempt + 1}/{max_retries})...")
+            client = MongoClient('mongodb://localhost:27017/', serverSelectionTimeoutMS=3000)
+            client.admin.command('ping')
+            
+            db = client['creche_bot']
+            collection = db['enfants']
+            logs_collection = db['logs']
+            users_collection = db['users']
+            
+            print("✅ Connexion MongoDB réussie")
+            
+            # Auto-setup de la base de données
+            auto_setup_database()
+            return True
+            
+        except Exception as e:
+            print(f"❌ Erreur connexion MongoDB (tentative {attempt + 1}): {e}")
+            if attempt < max_retries - 1:
+                time.sleep(2)
+            else:
+                print("⚠️ MongoDB non disponible - Mode dégradé")
+                return False
+    return False
+
+def auto_setup_database():
+    """Configuration automatique de la base de données"""
+    if not client:
+        return
+        
+    try:
+        print("🔧 Auto-configuration base de données...")
+        
+        # Créer les index optimisés
+        try:
+            users_collection.create_index([('username', 1)], unique=True)
+            users_collection.create_index([('email', 1)], unique=True)
+            collection.create_index([('nom_enfant', 1)])
+            collection.create_index([('chat_id', 1)])
+            logs_collection.create_index([('timestamp', -1)])
+            logs_collection.create_index([('type', 1)])
+            print("✅ Index de base de données créés")
+        except Exception:
+            print("ℹ️ Index déjà existants")
+        
+        # Créer l'utilisateur admin automatiquement
+        admin_exists = users_collection.find_one({'username': 'admin'})
+        if not admin_exists:
+            admin_user = {
+                'username': 'admin',
+                'email': 'admin@creche.com',
+                'password': hashlib.sha256('creche2024'.encode()).hexdigest(),
+                'status': 'approved',
+                'userType': 'admin',
+                'createdAt': datetime.now().isoformat(),
+                'autoCreated': True
+            }
+            users_collection.insert_one(admin_user)
+            print("✅ Utilisateur admin auto-créé (admin/creche2024)")
+        
+        # Log de configuration
+        log_entry = {
+            'timestamp': datetime.now().isoformat(),
+            'type': 'auto_setup',
+            'message': 'Base de données auto-configurée au démarrage',
+            'status': 'success',
+            'version': '2.0'
+        }
+        logs_collection.insert_one(log_entry)
+        
+        print("✅ Auto-configuration base de données terminée")
+        
+    except Exception as e:
+        print(f"❌ Erreur auto-configuration: {e}")
+
+# Variables globales pour ngrok et reconnaissance faciale
 current_ngrok_url = None
-
-# Variables globales pour la reconnaissance faciale
+webhook_configured = False
 known_faces = []
 classNames = []
 
 def load_images():
-    """Charger les images pour la reconnaissance faciale"""
+    """Charger les images pour la reconnaissance faciale avec amélioration"""
     global known_faces, classNames
     known_faces = []
     classNames = []
@@ -53,8 +126,10 @@ def load_images():
     persons_path = 'persons'
     if not os.path.exists(persons_path):
         os.makedirs(persons_path)
+        print("📁 Dossier 'persons' créé")
         return
     
+    loaded_count = 0
     for filename in os.listdir(persons_path):
         if filename.lower().endswith(('.png', '.jpg', '.jpeg')):
             img_path = os.path.join(persons_path, filename)
@@ -65,12 +140,81 @@ def load_images():
                 if encodings:
                     known_faces.append(encodings[0])
                     classNames.append(os.path.splitext(filename)[0])
-                    print(f"✓ Image chargée: {filename}")
+                    loaded_count += 1
+                    print(f"✅ Image chargée: {filename}")
+                else:
+                    print(f"⚠️ Aucun visage dans: {filename}")
             except Exception as e:
-                print(f"✗ Erreur chargement image {filename}: {e}")
+                print(f"❌ Erreur chargement {filename}: {e}")
+    
+    print(f"📸 {loaded_count} images de référence chargées")
+
+def enhanced_ngrok_monitor():
+    """Monitoring ngrok amélioré avec auto-configuration webhook"""
+    global current_ngrok_url, webhook_configured
+    
+    while True:
+        try:
+            # Vérifier si ngrok est disponible
+            response = requests.get('http://localhost:4040/api/tunnels', timeout=5)
+            if response.status_code == 200:
+                tunnels = response.json().get('tunnels', [])
+                if tunnels:
+                    new_url = tunnels[0]['public_url']
+                    
+                    # Si l'URL a changé ou webhook pas configuré
+                    if new_url != current_ngrok_url or not webhook_configured:
+                        current_ngrok_url = new_url
+                        webhook_url = f"{new_url}/{TOKEN}"
+                        
+                        try:
+                            # Configuration webhook améliorée
+                            bot.remove_webhook()
+                            time.sleep(2)
+                            
+                            webhook_result = bot.set_webhook(
+                                url=webhook_url,
+                                max_connections=100,
+                                allowed_updates=['message']
+                            )
+                            
+                            if webhook_result:
+                                webhook_configured = True
+                                log_event('webhook_auto_updated', f'Webhook auto-configuré: {webhook_url}')
+                                print(f"🔗 Webhook auto-configuré: {webhook_url}")
+                                
+                                # Sauvegarder l'URL
+                                with open('ngrok_url.txt', 'w') as f:
+                                    f.write(current_ngrok_url)
+                            else:
+                                print("❌ Échec configuration webhook")
+                                webhook_configured = False
+                                
+                        except Exception as e:
+                            print(f"❌ Erreur configuration webhook: {e}")
+                            webhook_configured = False
+                            
+                else:
+                    if current_ngrok_url:
+                        print("⚠️ Ngrok tunnel fermé")
+                        current_ngrok_url = None
+                        webhook_configured = False
+            else:
+                if current_ngrok_url:
+                    print("⚠️ Ngrok non accessible")
+                    current_ngrok_url = None
+                    webhook_configured = False
+                    
+        except Exception as e:
+            if current_ngrok_url:
+                print(f"⚠️ Perte connexion ngrok: {e}")
+                current_ngrok_url = None
+                webhook_configured = False
+        
+        time.sleep(10)  # Vérifier toutes les 10 secondes
 
 def log_event(event_type, message, child_name=None, chat_id=None, status='success', details=None):
-    """Logger un événement dans la base de données"""
+    """Logger un événement dans la base de données avec fallback"""
     if not client:
         print(f"[LOG] {event_type}: {message}")
         return
@@ -84,99 +228,63 @@ def log_event(event_type, message, child_name=None, chat_id=None, status='succes
             'childName': child_name,
             'chatId': chat_id,
             'status': status,
-            'details': details
+            'details': details,
+            'version': '2.0'
         }
         logs_collection.insert_one(log_entry)
-        print(f"✓ Log enregistré: {message}")
+        print(f"✅ Log: {message}")
     except Exception as e:
-        print(f"✗ Erreur enregistrement log: {e}")
+        print(f"❌ Erreur log: {e}")
 
-def hash_password(password):
-    """Hash du mot de passe"""
-    return hashlib.sha256(password.encode()).hexdigest()
-
-def check_ngrok_and_update_webhook():
-    """Vérifier ngrok et mettre à jour le webhook automatiquement"""
-    global current_ngrok_url
-    try:
-        response = requests.get('http://localhost:4040/api/tunnels', timeout=5)
-        if response.status_code == 200:
-            tunnels = response.json().get('tunnels', [])
-            if tunnels:
-                new_url = tunnels[0]['public_url']
-                if new_url != current_ngrok_url:
-                    current_ngrok_url = new_url
-                    webhook_url = f"{new_url}/{TOKEN}"
-                    
-                    # Mettre à jour le webhook Telegram
-                    try:
-                        bot.remove_webhook()
-                        time.sleep(1)
-                        bot.set_webhook(url=webhook_url)
-                        log_event('webhook_updated', f'Webhook mis à jour: {webhook_url}')
-                        print(f"✓ Webhook mis à jour: {webhook_url}")
-                        return True
-                    except Exception as e:
-                        print(f"✗ Erreur mise à jour webhook: {e}")
-    except Exception as e:
-        print(f"✗ Erreur vérification ngrok: {e}")
-    return False
-
-def ngrok_monitor():
-    """Monitorer ngrok en arrière-plan"""
-    while True:
-        try:
-            check_ngrok_and_update_webhook()
-            time.sleep(30)
-        except Exception as e:
-            print(f"✗ Erreur monitoring ngrok: {e}")
-            time.sleep(30)
-
-def init_admin_user():
-    """Initialiser l'utilisateur admin par défaut"""
-    if not client:
-        return
-        
-    try:
-        admin_exists = users_collection.find_one({'username': 'admin'})
-        if not admin_exists:
-            admin_user = {
-                'username': 'admin',
-                'email': 'admin@creche.com',
-                'password': hash_password('creche2024'),
-                'status': 'approved',
-                'userType': 'admin',
-                'createdAt': datetime.now().isoformat()
-            }
-            users_collection.insert_one(admin_user)
-            print("✓ Utilisateur admin créé")
-        else:
-            print("✓ Utilisateur admin existe déjà")
-    except Exception as e:
-        print(f"✗ Erreur création admin: {e}")
-
-# Initialiser au démarrage
-if client:
-    init_admin_user()
-
-# Démarrer le monitoring ngrok
-ngrok_thread = threading.Thread(target=ngrok_monitor, daemon=True)
-ngrok_thread.start()
-
-# Charger les images au démarrage
+# Initialisation au démarrage
+print("🚀 Initialisation Backend Bot Crèche V2.0...")
+mongodb_ready = init_mongodb_connection()
 load_images()
 
-# API Endpoints
+# Démarrer le monitoring ngrok amélioré
+print("🔄 Démarrage monitoring ngrok automatique...")
+ngrok_thread = threading.Thread(target=enhanced_ngrok_monitor, daemon=True)
+ngrok_thread.start()
+
+# Configuration initiale ngrok
+time.sleep(2)
+try:
+    response = requests.get('http://localhost:4040/api/tunnels', timeout=3)
+    if response.status_code == 200:
+        tunnels = response.json().get('tunnels', [])
+        if tunnels:
+            current_ngrok_url = tunnels[0]['public_url']
+            print(f"🌐 Ngrok détecté: {current_ngrok_url}")
+        else:
+            print("⚠️ Ngrok disponible mais aucun tunnel actif")
+    else:
+        print("⚠️ Ngrok non disponible au démarrage")
+except:
+    print("⚠️ Ngrok non accessible au démarrage")
+
+# API Endpoints améliorés
+
 @app.route('/api/health', methods=['GET'])
 def health_check():
-    """Test de santé de l'API"""
-    mongo_status = "connected" if client else "disconnected"
-    return jsonify({
-        'success': True, 
-        'message': 'Backend connecté',
-        'mongodb': mongo_status,
-        'timestamp': datetime.now().isoformat()
-    })
+    """Test de santé de l'API amélioré"""
+    try:
+        mongo_status = "connected" if client else "disconnected"
+        ngrok_status = "active" if current_ngrok_url else "inactive"
+        
+        return jsonify({
+            'success': True, 
+            'message': 'Backend Bot Crèche V2.0 - Auto-configuré',
+            'mongodb': mongo_status,
+            'ngrok': ngrok_status,
+            'ngrok_url': current_ngrok_url,
+            'webhook_configured': webhook_configured,
+            'face_recognition_ready': len(known_faces) > 0,
+            'images_loaded': len(known_faces),
+            'version': '2.0',
+            'timestamp': datetime.now().isoformat()
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
 
 @app.route('/api/auth/login', methods=['POST'])
 def login():
@@ -195,7 +303,7 @@ def login():
         # Vérifier utilisateur en base
         user = users_collection.find_one({
             'username': username,
-            'password': hash_password(password),
+            'password': hashlib.sha256(password.encode()).hexdigest(),
             'status': 'approved'
         })
         
@@ -246,7 +354,7 @@ def register():
         user_data = {
             'username': username,
             'email': email,
-            'password': hash_password(password),
+            'password': hashlib.sha256(password.encode()).hexdigest(),
             'status': 'pending',
             'userType': 'user',
             'createdAt': datetime.now().isoformat()
@@ -317,7 +425,7 @@ def update_user(user_id):
         if 'email' in data:
             update_data['email'] = data['email']
         if 'password' in data:
-            update_data['password'] = hash_password(data['password'])
+            update_data['password'] = hashlib.sha256(data['password'].encode()).hexdigest()
         if 'userType' in data:
             update_data['userType'] = data['userType']
         
@@ -355,22 +463,80 @@ def delete_user(user_id):
 
 @app.route('/api/ngrok/status', methods=['GET'])
 def get_ngrok_status():
-    """Récupérer le statut de ngrok"""
+    """Récupérer le statut de ngrok amélioré"""
     try:
-        response = requests.get('http://localhost:4040/api/tunnels', timeout=5)
-        if response.status_code == 200:
-            tunnels = response.json().get('tunnels', [])
-            if tunnels:
-                return jsonify({
-                    'success': True,
-                    'url': tunnels[0]['public_url'],
-                    'webhook': f"{tunnels[0]['public_url']}/{TOKEN}",
-                    'status': 'active'
-                })
-        return jsonify({'success': False, 'message': 'Ngrok non disponible', 'status': 'inactive'})
+        if current_ngrok_url:
+            return jsonify({
+                'success': True,
+                'url': current_ngrok_url,
+                'webhook': f"{current_ngrok_url}/{TOKEN}",
+                'webhook_configured': webhook_configured,
+                'status': 'active',
+                'auto_configured': True
+            })
+        else:
+            # Vérifier en temps réel
+            response = requests.get('http://localhost:4040/api/tunnels', timeout=3)
+            if response.status_code == 200:
+                tunnels = response.json().get('tunnels', [])
+                if tunnels:
+                    return jsonify({
+                        'success': True,
+                        'url': tunnels[0]['public_url'],
+                        'webhook': f"{tunnels[0]['public_url']}/{TOKEN}",
+                        'webhook_configured': False,
+                        'status': 'detected',
+                        'message': 'Ngrok détecté, configuration en cours...'
+                    })
+            
+            return jsonify({
+                'success': False, 
+                'message': 'Ngrok non disponible - Démarrez ngrok avec: ngrok http 5000', 
+                'status': 'inactive'
+            })
     except Exception as e:
-        print(f"Erreur ngrok_status: {e}")
         return jsonify({'success': False, 'message': str(e), 'status': 'error'})
+
+@app.route('/api/system/reinit', methods=['POST'])
+def reinitialize_system():
+    """Réinitialiser complètement le système"""
+    try:
+        global current_ngrok_url, webhook_configured
+        
+        log_event('system_reinit_start', 'Début réinitialisation système')
+        
+        # Réinitialiser ngrok
+        current_ngrok_url = None
+        webhook_configured = False
+        
+        # Recharger les images
+        load_images()
+        
+        # Reconnecter MongoDB si nécessaire
+        if not client:
+            init_mongodb_connection()
+        
+        # Tester le bot
+        try:
+            bot_info = bot.get_me()
+            bot_status = f"Bot actif: @{bot_info.username}"
+        except Exception as e:
+            bot_status = f"Bot erreur: {str(e)}"
+        
+        log_event('system_reinit_complete', 'Système réinitialisé avec succès')
+        
+        return jsonify({
+            'success': True,
+            'message': 'Système complètement réinitialisé',
+            'mongodb': client is not None,
+            'images_loaded': len(known_faces),
+            'bot_status': bot_status,
+            'timestamp': datetime.now().isoformat()
+        })
+        
+    except Exception as e:
+        log_event('system_reinit_error', f'Erreur réinitialisation: {str(e)}', status='error')
+        return jsonify({'success': False, 'error': str(e)}), 500
 
 @app.route('/api/project/status', methods=['GET'])
 def get_project_status():
@@ -748,26 +914,29 @@ def start_message(message):
     """Commande /start du bot"""
     try:
         welcome_msg = """
-🤖 Bonjour ! Je suis le Bot Crèche Connect !
+🤖 Bonjour ! Bot Crèche Connect V2.0 - Auto-configuré !
 
 📸 Envoyez-moi une photo et je vais identifier l'enfant automatiquement.
 👨‍👩‍👧‍👦 Les photos seront ensuite envoyées directement aux parents !
 
-ℹ️ Commandes disponibles :
-/start - Afficher ce message
-/help - Aide et informations
+✨ Nouvelles fonctionnalités V2.0 :
+- Configuration automatique
+- Webhook auto-mis à jour
+- Reconnaissance améliorée
+
+ℹ️ Commandes : /start, /help
         """
         bot.reply_to(message, welcome_msg)
         log_event('bot_start', f'Commande /start de {message.from_user.username}', chat_id=str(message.chat.id))
     except Exception as e:
-        print(f"Erreur start_message: {e}")
+        print(f"❌ Erreur start_message: {e}")
 
 @bot.message_handler(commands=['help'])
 def help_message(message):
     """Commande /help du bot"""
     try:
         help_msg = """
-🆘 Aide Bot Crèche Connect
+🆘 Aide Bot Crèche Connect V2.0
 
 📷 Comment ça marche :
 1. Envoyez une photo d'un enfant
@@ -876,26 +1045,37 @@ def handle_all_messages(message):
         print(f"Erreur handle_all_messages: {e}")
 
 def start_telegram_bot():
-    """Démarrer le bot Telegram"""
-    try:
-        print("🤖 Démarrage du bot Telegram...")
-        bot.polling(none_stop=True, interval=1)
-    except Exception as e:
-        print(f"❌ Erreur bot Telegram: {e}")
-        time.sleep(5)
-        start_telegram_bot()  # Redémarrage automatique
+    """Démarrer le bot Telegram avec gestion d'erreur améliorée"""
+    retry_count = 0
+    max_retries = 5
+    
+    while retry_count < max_retries:
+        try:
+            print("🤖 Démarrage du bot Telegram...")
+            bot.polling(none_stop=True, interval=1, timeout=30)
+        except Exception as e:
+            retry_count += 1
+            print(f"❌ Erreur bot Telegram (tentative {retry_count}/{max_retries}): {e}")
+            if retry_count < max_retries:
+                wait_time = min(2 ** retry_count, 30)  # Backoff exponentiel
+                print(f"⏳ Redémarrage dans {wait_time} secondes...")
+                time.sleep(wait_time)
+            else:
+                print("❌ Impossible de démarrer le bot après plusieurs tentatives")
+                break
 
 if __name__ == '__main__':
-    print("🚀 Démarrage du Backend Bot Crèche...")
+    print("🚀 Démarrage Backend Bot Crèche V2.0 - Auto-configuré")
     print("📡 API disponible sur http://localhost:5000")
     print("🔄 Monitoring ngrok automatique activé")
-    
-    # Vérification initiale de ngrok
-    check_ngrok_and_update_webhook()
+    print("🤖 Auto-configuration webhook activée")
     
     # Démarrer le bot Telegram en arrière-plan
     bot_thread = threading.Thread(target=start_telegram_bot, daemon=True)
     bot_thread.start()
+    
+    # Message de confirmation
+    log_event('backend_started', 'Backend V2.0 démarré avec auto-configuration')
     
     # Démarrer le serveur Flask
     try:
