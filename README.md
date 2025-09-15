@@ -1,73 +1,108 @@
-# Welcome to your Lovable project
+# 📌 Crèche Intelligente Basée sur la Reconnaissance Faciale et Telegram Bot
 
-## Project info
+---
 
-**URL**: https://lovable.dev/projects/d4aae001-0514-4abb-ac15-df49cd66c0ea
+## 1. Introduction
 
-## How can I edit this code?
+Ce projet vise à développer un système intelligent pour la gestion automatisée d'une crèche, combinant la reconnaissance faciale, la communication via Telegram et une interface de gestion connectée à une base de données **MongoDB**.  
+Le but principal est de permettre une surveillance intelligente et une communication instantanée avec les parents.
 
-There are several ways of editing your application.
+---
 
-**Use Lovable**
+## 2. Objectifs du projet
 
-Simply visit the [Lovable Project](https://lovable.dev/projects/d4aae001-0514-4abb-ac15-df49cd66c0ea) and start prompting.
+- ✅ Identifier automatiquement les enfants présents dans la crèche à partir d'images ou de vidéos.  
+- 📤 Envoyer automatiquement les photos aux parents via Telegram.  
+- 🛠 Fournir une interface d'administration pour gérer les enfants, visualiser les statistiques et les logs.  
+- 📝 Assurer la traçabilité des activités (photos reçues, enfants reconnus, erreurs...).  
 
-Changes made via Lovable will be committed automatically to this repo.
+---
 
-**Use your preferred IDE**
+## 3. Architecture du Système
 
-If you want to work locally using your own IDE, you can clone this repo and push changes. Pushed changes will also be reflected in Lovable.
+### Composants principaux :
+- **Flask (Backend API)** : Fournit les endpoints REST pour la gestion des enfants, utilisateurs, logs et stats.  
+- **MongoDB** : Base de données NoSQL pour stocker les enfants, utilisateurs, et logs.  
+- **Bot Telegram** : Reçoit les photos, analyse et envoie les résultats aux parents.  
+- **face_recognition + OpenCV** : Bibliothèques de reconnaissance faciale.  
+- **Ngrok** : Tunnel HTTP pour exposer le bot Telegram en local.  
 
-The only requirement is having Node.js & npm installed - [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating)
+---
 
-Follow these steps:
+## 4. Fonctionnalités principales
 
-```sh
-# Step 1: Clone the repository using the project's Git URL.
-git clone <YOUR_GIT_URL>
+### 🔍 Reconnaissance Faciale
+- Chargement automatique des visages des enfants.  
+- Identification depuis une image téléversée ou un zip.  
 
-# Step 2: Navigate to the project directory.
-cd <YOUR_PROJECT_NAME>
+### 📸 Communication via Telegram
+- Envoi automatique de la photo identifiée au parent associé.  
+- Message personnalisé avec le nom de l’enfant.  
 
-# Step 3: Install the necessary dependencies.
-npm i
+### 📊 Interface d'administration
+- Visualisation des statistiques : nombre d’enfants, taux de succès, dernière activité.  
+- Gestion des enfants (ajout, mise à jour, suppression).  
+- Visualisation et nettoyage des logs.  
+- Gestion des utilisateurs (inscription, validation par admin).  
 
-# Step 4: Start the development server with auto-reloading and an instant preview.
-npm run dev
-```
+### 🌐 API REST
+- `/api/children`, `/api/logs`, `/api/stats`, `/api/auth`, `/api/bot`, etc.  
 
-**Edit a file directly in GitHub**
+---
 
-- Navigate to the desired file(s).
-- Click the "Edit" button (pencil icon) at the top right of the file view.
-- Make your changes and commit the changes.
+## 5. Sécurité et Confidentialité
 
-**Use GitHub Codespaces**
+- 🔒 Hachage des mots de passe (**SHA256**).  
+- 👨‍💻 Contrôle d'accès avec validation manuelle par l’admin.  
+- 🖼 Stockage local des photos dans un dossier sécurisé.  
 
-- Navigate to the main page of your repository.
-- Click on the "Code" button (green button) near the top right.
-- Select the "Codespaces" tab.
-- Click on "New codespace" to launch a new Codespace environment.
-- Edit files directly within the Codespace and commit and push your changes once you're done.
+---
 
-## What technologies are used for this project?
+## 6. Technologies Utilisées
 
-This project is built with:
+| Technologie       | Rôle                     |
+| ----------------- | ------------------------ |
+| Flask             | Backend API REST         |
+| MongoDB           | Stockage NoSQL           |
+| face_recognition  | Analyse et codage facial |
+| OpenCV            | Traitement d’image       |
+| pyTelegramBotAPI  | Bot Telegram             |
+| Ngrok             | Tunnel pour webhook      |
+| React (supposé)   | Interface frontend       |
 
-- Vite
-- TypeScript
-- React
-- shadcn-ui
-- Tailwind CSS
+---
 
-## How can I deploy this project?
+## 7. Cas d'utilisation
 
-Simply open [Lovable](https://lovable.dev/projects/d4aae001-0514-4abb-ac15-df49cd66c0ea) and click on Share -> Publish.
+1. Un parent inscrit son enfant via l'interface.  
+2. L'enfant est ajouté avec photo(s) de référence.  
+3. Une image ou un dossier est envoyé au bot Telegram.  
+4. Le système identifie l'enfant et envoie la photo au parent.  
+5. L’admin peut consulter les logs, les statistiques et gérer les utilisateurs.  
 
-## Can I connect a custom domain to my Lovable project?
+---
 
-Yes, you can!
+## 8. Captures d’écran suggérées
 
-To connect a domain, navigate to Project > Settings > Domains and click Connect Domain.
+| <img width="1483" height="921" alt="Screenshot 2025-06-06 131949" src="https://github.com/user-attachments/assets/81fa2dcd-6967-4c3c-9a7b-8013a2eccc4a" /> | <img width="1557" height="903" alt="Screenshot 2025-06-08 235941" src="https://github.com/user-attachments/assets/56abd82e-9b7b-4aad-88b7-e0786fb48281" /> | <img width="1708" height="939" alt="Screenshot 2025-06-09 000303" src="https://github.com/user-attachments/assets/1094c0b5-e29f-420c-b540-857ce1a4ee49" /> | <img width="884" height="740" alt="Screenshot 2025-06-09 000412" src="https://github.com/user-attachments/assets/426bf209-9c50-4c35-9f15-270bf6293953" />
 
-Read more here: [Setting up a custom domain](https://docs.lovable.dev/tips-tricks/custom-domain#step-by-step-guide)
+
+
+---
+
+## 9. Évolutions possibles
+
+- 📹 Système de reconnaissance vidéo en temps réel.  
+- 📈 Notation automatique de la fréquence de présence.  
+- 📊 Tableau de bord avec graphiques dynamiques.  
+- 🔑 Authentification **JWT** et rôles utilisateurs avancés.  
+
+---
+
+## 10. Conclusion
+
+Ce projet répond à un besoin réel de **digitalisation dans le secteur de la petite enfance**.  
+Il associe des technologies modernes pour offrir une solution fiable, automatisée et facile à utiliser, tout en assurant la sécurité et la satisfaction des parents.
+presantation : https://www.canva.com/design/DAGqbpoPpC0/PErtbUfZpWs9YlGjwGuVvg/edit?utm_content=DAGqbpoPpC0&utm_campaign=designshare&utm_medium=link2&utm_source=sharebutton
+
+---
